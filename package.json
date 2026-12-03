@@ -1,0 +1,46 @@
+{
+  "name": "language-app",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Learn a niche language or dialect from someone you know, or build an open library for it together.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:memory": "VITE_BACKEND=memory vite",
+    "build": "vite build",
+    "build:e2e": "VITE_BACKEND=memory vite build --outDir dist-e2e",
+    "preview": "vite preview --port 4173 --strictPort",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "e2e": "node scripts/e2e.cjs",
+    "icons": "node scripts/make-icons.cjs",
+    "build:app": "vite build --mode app && cap sync android",
+    "apk": "npm run build:app && cd android && ./gradlew assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.6.2",
+    "@capacitor/core": "8.6.2",
+    "@capacitor/share": "8.0.3",
+    "@preact/signals": "2.11.4",
+    "@supabase/supabase-js": "2.119.0",
+    "preact": "10.29.8",
+    "qrcode-generator": "2.0.4",
+    "workbox-window": "7.4.1"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.7",
+    "@capacitor/cli": "8.6.2",
+    "@preact/preset-vite": "2.10.6",
+    "typescript": "6.0.3",
+    "vite": "8.3.5",
+    "vite-plugin-pwa": "2.0.0",
+    "vitest": "4.1.12",
+    "workbox-build": "7.4.1",
+    "workbox-core": "7.4.1",
+    "workbox-precaching": "7.4.1",
+    "workbox-routing": "7.4.1"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}
