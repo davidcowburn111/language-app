@@ -1,7 +1,8 @@
 name: Publish (Android app + website)
 
-# Every push: test, build the signed Android app, then publish the website with the app inside it,
-# so the one link (https://davidcowburn111.github.io/language-app/) always offers the latest version.
+# Every push to main: test, build the signed Android app, then publish the website with the app
+# inside it, so the one link (https://davidcowburn111.github.io/language-app/) always offers the
+# latest version. Pushes to the development branch only test and build (nothing is published).
 on:
   push:
     branches: [main, claude/cloud-setup-language-app-lswu9v]
@@ -13,7 +14,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: publish
+  group: publish-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -65,6 +66,7 @@ jobs:
           retention-days: 14
 
       - name: Keep a copy as a GitHub release
+        if: github.ref == 'refs/heads/main'
         # A backup copy only: the website is where people install from, so don't let this block it.
         continue-on-error: true
         env:
@@ -80,8 +82,8 @@ jobs:
 
   site:
     needs: apk
-    # GitHub Pages on the free plan needs a public repository.
-    if: ${{ !github.event.repository.private }}
+    # Only main publishes. (GitHub Pages on the free plan also needs a public repository.)
+    if: ${{ github.ref == 'refs/heads/main' && !github.event.repository.private }}
     runs-on: ubuntu-latest
     steps:
       - name: Build number

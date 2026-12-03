@@ -22,7 +22,7 @@ On an Android phone it offers **Install on Android** (the app is served from the
 
 ## Publishing
 
-The repo is public so GitHub Pages can host the website for free. Every push to `main` (or the development branch) runs **Publish (Android app + website)**: tests, a signed APK, then the website with the APK inside it at `language-app.apk`. A copy of each APK is also kept as a GitHub release. No personal data is in the repo: accounts, words and recordings live in Supabase. The repo does contain the app's public Supabase key (meant to be public, protected by the access rules) and the Android signing key (see below).
+The repo is public so GitHub Pages can host the website for free. Every push to `main` runs **Publish (Android app + website)**: tests, a signed APK, then the website with the APK inside it at `language-app.apk`. A copy of each APK is also kept as a GitHub release. Pushes to the development branch only run the tests and build the APK, without publishing. No personal data is in the repo: accounts, words and recordings live in Supabase. The repo does contain the app's public Supabase key (meant to be public, protected by the access rules) and the Android signing key (see below).
 
 ## Supabase (one-time setup in the dashboard)
 
@@ -31,7 +31,7 @@ Project: **language-app** (`unjpjrbbjfnqnquzfvyy`).
 1. **Email links** (already set): **Authentication → URL Configuration** has **Site URL** `https://davidcowburn111.github.io/language-app/`, and **Redirect URLs** `https://davidcowburn111.github.io/language-app/**` and `languageapp://auth`. Confirmation and password-reset links opened on a phone with the Android app go straight back into the app, signed in; otherwise they open the website. (Without these, Supabase sends people to `http://localhost:3000`.)
 2. **Sign-up without email confirmation** (already set): **Confirm email** is off, so people can use the app straight after creating an account. That's because Supabase's built-in email only reaches members of your Supabase organization, about 2 emails an hour. The catch: someone could sign up with an address they don't own, and **password-reset emails still only reach your organization**. For resets to work for everyone, set up custom SMTP in **Authentication → Emails → SMTP Settings** (for example [Resend's free plan](https://resend.com/docs/send-with-supabase-smtp)); you can then turn **Confirm email** back on.
 
-Free Supabase projects pause after a week without activity. The **Keep the database awake** workflow pings the project twice a week; scheduled workflows only run from the default branch, so it starts once this code is on `main`.
+Free Supabase projects pause after a week without activity. The **Keep the database awake** workflow pings the project twice a week.
 
 ## Android app
 
