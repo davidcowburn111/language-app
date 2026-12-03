@@ -5,12 +5,12 @@ import { APP_NAME, SITE_URL } from '../../config/backend';
 import { isNative, shareText } from '../../platform';
 import { go, showToast, user } from '../../state';
 import { Card, ErrorNote, Field, Header, Page, useAction } from '../components/common';
+import { UpdatesCard } from '../components/Updates';
 
 export function SettingsScreen() {
   const u = user.value;
   const [name, setName] = useState(u?.displayName ?? '');
   const { busy, error, run } = useAction();
-  const version = `${__APP_VERSION__}${__BUILD_NUMBER__ ? ` (build ${__BUILD_NUMBER__})` : ''}`;
 
   return (
     <>
@@ -54,6 +54,7 @@ export function SettingsScreen() {
               </div>
             </form>
           )}
+          <UpdatesCard />
           <Card class="stack-sm">
             <h2 class="card-title">About</h2>
             <p>
@@ -84,10 +85,6 @@ export function SettingsScreen() {
                 </a>
               )}
             </div>
-            <p class="small muted">
-              Version {version}
-              {isNative ? ' · Android app' : ''}
-            </p>
           </Card>
         </div>
       </Page>

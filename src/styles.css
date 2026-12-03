@@ -581,6 +581,28 @@ details > summary {
   max-width: 420px;
 }
 
+/* ---------- updates */
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: calc(6px + env(safe-area-inset-top)) 8px 6px 16px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.9rem;
+}
+.update-banner span {
+  flex: 1;
+}
+.update-banner .btn-primary {
+  background: var(--accent-ink);
+  color: var(--accent);
+}
+.update-banner .icon-btn {
+  color: var(--accent-ink);
+  font-size: 1rem;
+}
+
 /* ---------- install */
 .install-card {
   border: 2px solid var(--accent-soft);

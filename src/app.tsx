@@ -2,6 +2,7 @@
 import { useEffect } from 'preact/hooks';
 import { authReady, go, passwordRecovery, route, user } from './state';
 import { Spinner, ToastHost } from './ui/components/common';
+import { UpdateBanner } from './ui/components/Updates';
 import { AuthScreen, NewPasswordScreen } from './ui/screens/AuthScreen';
 import { CreateSpaceScreen } from './ui/screens/CreateSpaceScreen';
 import { ExploreScreen } from './ui/screens/ExploreScreen';
@@ -45,6 +46,7 @@ export function App() {
   if (passwordRecovery.value && user.value) return <NewPasswordScreen />;
   return (
     <>
+      <UpdateBanner />
       <Screen />
       <ToastHost />
     </>

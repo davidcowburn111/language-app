@@ -6,6 +6,10 @@ export const MAX_RECORDING_MS = 30_000;
 
 const PREFERRED = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
 
+let active = 0;
+/** Something is being recorded right now (automatic updates wait for it to finish). */
+export const isRecording = () => active > 0;
+
 export function canRecord(): boolean {
   return typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
 }
@@ -30,20 +34,29 @@ export async function startRecording(onAutoStop: () => void, maxMs = MAX_RECORDI
     };
   });
   rec.start(250);
+  active++;
+  let ended = false;
+  const end = () => {
+    if (!ended) active--;
+    ended = true;
+  };
   const timer = setTimeout(() => {
     if (rec.state !== 'inactive') {
       rec.stop();
+      end();
       onAutoStop();
     }
   }, maxMs);
   return {
     stop() {
       clearTimeout(timer);
+      end();
       if (rec.state !== 'inactive') rec.stop();
       return done;
     },
     cancel() {
       clearTimeout(timer);
+      end();
       if (rec.state !== 'inactive') rec.stop();
     },
   };

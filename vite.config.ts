@@ -13,6 +13,8 @@ export default defineConfig(({ mode }) => {
     define: {
       __APP_VERSION__: JSON.stringify(pkg.version),
       __BUILD_NUMBER__: JSON.stringify(process.env.BUILD_NUMBER ?? ''),
+      // Commit time of the web code (set by CI): live updates compare it to know what's newer.
+      __WEB_BUILD__: JSON.stringify(Number(process.env.WEB_BUILD ?? 0)),
     },
     plugins: [
       preact(),
@@ -25,6 +27,8 @@ export default defineConfig(({ mode }) => {
         injectRegister: false,
         injectManifest: {
           globPatterns: ['**/*.{js,mjs,css,html,png,svg,webmanifest,txt}'],
+          // The Android app's live-update files and the APK are downloaded on demand, never precached.
+          globIgnores: ['app-update/**', '*.apk'],
         },
         manifest: {
           name: 'Language App: learn from people you know',

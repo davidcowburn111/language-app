@@ -1,6 +1,7 @@
 /** Small layer over the differences between the website and the Android app (Capacitor). */
 import { Capacitor } from '@capacitor/core';
 import { signal } from '@preact/signals';
+import { SITE_URL } from './config/backend';
 
 export const isNative = Capacitor.isNativePlatform();
 
@@ -50,7 +51,7 @@ export const isStandalone = typeof window !== 'undefined' && (window.matchMedia?
 /** The browser's own "Install app" prompt, when it offers one (Chrome on Android and desktop). */
 export const installPrompt = signal<BeforeInstallPromptEvent | null>(null);
 /** The Android app, served next to the website (the publish workflow copies it there). */
-export const APK_URL = `${import.meta.env.BASE_URL}language-app.apk`;
+export const APK_URL = isNative ? `${SITE_URL}language-app.apk` : `${import.meta.env.BASE_URL}language-app.apk`;
 
 if (!isNative && typeof window !== 'undefined') {
   window.addEventListener('beforeinstallprompt', (e) => {

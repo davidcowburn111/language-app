@@ -215,6 +215,10 @@ async function record(page, ms = 1200) {
     await signOut(page);
 
     await signIn(page, 'asha@example.com');
+    await open(page, '/settings');
+    await tid(page, 'check-updates').click();
+    ok(await visible(page.getByText('You’re on the latest version')), 'Settings → Check for updates works');
+    await shot(page, '08a-settings-updates');
     await open(page, `/s/${circle}/goal`);
     await page.getByRole('heading', { name: 'Your student' }).waitFor();
     ok(await page.locator('.student-goal').getByText('Priya').isVisible(), 'teacher sees the student’s progress toward the goal');

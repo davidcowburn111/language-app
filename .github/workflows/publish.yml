@@ -2,7 +2,8 @@ name: Publish (Android app + website)
 
 # Every push to main: test, build the signed Android app, then publish the website with the app
 # inside it, so the one link (https://davidcowburn111.github.io/language-app/) always offers the
-# latest version. Pushes to the development branch only test and build (nothing is published).
+# latest version. The website also carries the app's web code as a live update: installed apps
+# download it and switch over by themselves. Pushes to the development branch only test and build.
 on:
   push:
     branches: [main, claude/cloud-setup-language-app-lswu9v]
@@ -21,11 +22,16 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
-      # The Android version number must only ever go up, or phones refuse the update. Earlier
-      # workflows used builds 1-2, so this one starts above 100.
-      - name: Build number
-        run: echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
       - uses: actions/checkout@v6
+      # BUILD_NUMBER: the Android version number must only ever go up, or phones refuse the update
+      #   (earlier workflows used builds 1-2, so this one starts above 100).
+      # WEB_BUILD: commit time of the web code; the app compares it to find newer live updates.
+      # NATIVE_HASH: fingerprint of the Android side; live updates only apply to an app with the same one.
+      - name: Version info
+        run: |
+          echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
+          echo "WEB_BUILD=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          echo "NATIVE_HASH=$(node scripts/native-hash.mjs)" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -86,15 +92,20 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' && !github.event.repository.private }}
     runs-on: ubuntu-latest
     steps:
-      - name: Build number
-        run: echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
       - uses: actions/checkout@v6
+      - name: Version info
+        run: |
+          echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
+          echo "WEB_BUILD=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run build
+      # The Android app updates itself from here: its web code plus a list of files with checksums.
+      - name: Publish the Android app's live update
+        run: npx vite build --mode app && node scripts/app-update.mjs
       - uses: actions/download-artifact@v4
         with:
           name: language-app-apk

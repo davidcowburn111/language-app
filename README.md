@@ -37,6 +37,8 @@ Free Supabase projects pause after a week without activity. The **Keep the datab
 
 Install it from https://davidcowburn111.github.io/language-app/ on the phone: tap **Install on Android**, open the downloaded file and allow installing from the browser if Android asks. New versions install over the old one (download again from the same link).
 
+**Updates install by themselves.** Each publish also puts the app's web code on the website as a live update (`app-update/latest.json` plus the files, with checksums). The installed app checks when it's opened, when it comes back to the screen, and every hour; it downloads only the files that changed and switches over when it was just opened or next goes to the background, never during a recording, a practice session, a quiz or while editing. Only when the Android side itself changes (new permissions or native plugins, detected by `scripts/native-hash.mjs`) does the app show **A new version of the app is ready → Install**, because Android always asks before installing an app from outside the Play Store. The website updates itself the same way through its service worker. **Settings → Updates → Check for updates** checks straight away.
+
 **Signing.** Android only installs an update signed with the same key as the installed version, so the key is kept in the repo (`android/app/language-app-release.p12`, password `language-app-sideload`) and every build uses it. Anyone with the repo could sign an APK with it. To use a private key instead, add repository secrets `ANDROID_KEYSTORE_BASE64` (base64 of a `.p12`) and `ANDROID_KEYSTORE_PASSWORD`; switching keys means uninstalling the old app once.
 
 Microphone: the app asks for permission the first time someone records.
