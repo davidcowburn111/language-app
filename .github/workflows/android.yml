@@ -1,0 +1,71 @@
+name: Android app (APK)
+
+on:
+  push:
+    branches: [main, claude/cloud-setup-language-app-lswu9v]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build web assets for the app
+        run: npx vite build --mode app && npx cap sync android
+
+      # Optional: use your own signing key instead of the one in the repo.
+      # Add repository secrets ANDROID_KEYSTORE_BASE64 (base64 of a .p12) and ANDROID_KEYSTORE_PASSWORD.
+      # Note: phones only install an update signed with the same key as the version they have.
+      - name: Use private signing key (if configured)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        if: env.KEYSTORE_B64 != ''
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          echo "LANGAPP_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+          echo "LANGAPP_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Build signed APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v${VERSION}-build${BUILD_NUMBER}"
+          cp android/app/build/outputs/apk/release/app-release.apk language-app.apk
+          gh release create "$TAG" language-app.apk \
+            --title "Language App ${VERSION} (build ${BUILD_NUMBER})" \
+            --notes "Android app. On your phone, download **language-app.apk**, open it and allow installing from your browser if Android asks. It installs over the previous version. Built from ${GITHUB_SHA::7}." \
+            --target "$GITHUB_SHA" \
+            --latest
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: language-app-apk
+          path: language-app.apk
+          retention-days: 14
