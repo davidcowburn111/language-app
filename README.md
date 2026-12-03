@@ -7,7 +7,8 @@ Learn a niche language or dialect from someone you know, or build an open librar
 - **Every language belongs to the account that created it.** Two people teaching different dialects of Konkani each get their own space; nothing is mixed.
 - **From private to open.** A teacher can share chosen words (with recordings) from their private circle with an open project. They arrive there as copies, waiting for review; the circle stays private.
 
-Website: `https://davidcowburn111.github.io/language-app/` (once the repo is public, see below) · Android app: the APK on the [latest release](../../releases/latest).
+**One link for everyone: https://davidcowburn111.github.io/language-app/**
+On an Android phone it offers **Install on Android** (the app is served from the website itself); on an iPhone it shows how to add it to the home screen; on a computer it shows a QR code to scan with a phone. Anyone can also just use it in the browser. Invite links from a teacher open the same page with the invite code ready.
 
 ## How it works
 
@@ -19,29 +20,22 @@ Website: `https://davidcowburn111.github.io/language-app/` (once the repo is pub
 
 **Joining a private circle** needs an invite from a teacher: an 8-character code, a link, or a QR code to scan in person. Codes last 14 days and can be revoked.
 
-## Sharing it with people: make the repo public
+## Publishing
 
-On GitHub's free plan, GitHub Pages (the website) only works for **public** repositories, and the APK download on the release page is only visible to people who can see the repo. While the repo is private:
-
-- the **Deploy website** workflow is skipped (it shows as skipped, not failed);
-- the APK is built for every push and attached to a release that only you can download (signed in to GitHub).
-
-To share: **Settings → General → Danger zone → Change visibility → Public**, then **Settings → Pages → Source: GitHub Actions**, and push again (or run the workflow). No personal data is in the repo: accounts, words and recordings live in Supabase. The repo does contain the app's public Supabase key (meant to be public, protected by the access rules) and the Android signing key (see below).
+The repo is public so GitHub Pages can host the website for free. Every push to `main` (or the development branch) runs **Publish (Android app + website)**: tests, a signed APK, then the website with the APK inside it at `language-app.apk`. A copy of each APK is also kept as a GitHub release. No personal data is in the repo: accounts, words and recordings live in Supabase. The repo does contain the app's public Supabase key (meant to be public, protected by the access rules) and the Android signing key (see below).
 
 ## Supabase (one-time setup in the dashboard)
 
 Project: **language-app** (`unjpjrbbjfnqnquzfvyy`).
 
 1. **Email links** (already set): **Authentication → URL Configuration** has **Site URL** `https://davidcowburn111.github.io/language-app/`, and **Redirect URLs** `https://davidcowburn111.github.io/language-app/**` and `languageapp://auth`. Confirmation and password-reset links opened on a phone with the Android app go straight back into the app, signed in; otherwise they open the website. (Without these, Supabase sends people to `http://localhost:3000`.)
-2. **Email sending for other people:** Supabase's built-in email only sends to members of your Supabase organization, a few emails per hour. Other people can't confirm new accounts or reset passwords until you either:
-   - set up custom SMTP in **Authentication → Emails → SMTP Settings** (for example [Resend's free plan](https://resend.com/docs/send-with-supabase-smtp)), or
-   - turn off **Confirm email** under **Authentication → Sign In / Providers**. That's simpler, but anyone could then sign up with an address they don't own.
+2. **Sign-up without email confirmation** (already set): **Confirm email** is off, so people can use the app straight after creating an account. That's because Supabase's built-in email only reaches members of your Supabase organization, about 2 emails an hour. The catch: someone could sign up with an address they don't own, and **password-reset emails still only reach your organization**. For resets to work for everyone, set up custom SMTP in **Authentication → Emails → SMTP Settings** (for example [Resend's free plan](https://resend.com/docs/send-with-supabase-smtp)); you can then turn **Confirm email** back on.
 
 Free Supabase projects pause after a week without activity. The **Keep the database awake** workflow pings the project twice a week; scheduled workflows only run from the default branch, so it starts once this code is on `main`.
 
 ## Android app
 
-Every push to `main` (and the development branch) builds a signed APK and publishes it as the latest release. On the phone: download `language-app.apk`, open it and allow installing from the browser if Android asks. New versions install over the old one.
+Install it from https://davidcowburn111.github.io/language-app/ on the phone: tap **Install on Android**, open the downloaded file and allow installing from the browser if Android asks. New versions install over the old one (download again from the same link).
 
 **Signing.** Android only installs an update signed with the same key as the installed version, so the key is kept in the repo (`android/app/language-app-release.p12`, password `language-app-sideload`) and every build uses it. Anyone with the repo could sign an APK with it. To use a private key instead, add repository secrets `ANDROID_KEYSTORE_BASE64` (base64 of a `.p12`) and `ANDROID_KEYSTORE_PASSWORD`; switching keys means uninstalling the old app once.
 

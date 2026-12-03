@@ -1,8 +1,8 @@
 /** Account settings and about. */
 import { useState } from 'preact/hooks';
 import { api } from '../../api';
-import { APP_NAME, GITHUB_REPO } from '../../config/backend';
-import { isNative } from '../../platform';
+import { APP_NAME, SITE_URL } from '../../config/backend';
+import { isNative, shareText } from '../../platform';
 import { go, showToast, user } from '../../state';
 import { Card, ErrorNote, Field, Header, Page, useAction } from '../components/common';
 
@@ -68,17 +68,25 @@ export function SettingsScreen() {
               </li>
               <li>Each space belongs to the person who started it, so two people teaching different dialects of the same language each have their own.</li>
             </ul>
+            <div class="row">
+              <button
+                class="btn btn-small"
+                onClick={async () => {
+                  const shared = await shareText({ title: APP_NAME, text: `${APP_NAME}: learn a language from someone you know.`, url: SITE_URL });
+                  if (!shared) showToast('Link copied');
+                }}
+              >
+                Share the app
+              </button>
+              {!isNative && (
+                <a class="btn btn-small" href="#/get">
+                  Get the app
+                </a>
+              )}
+            </div>
             <p class="small muted">
               Version {version}
               {isNative ? ' · Android app' : ''}
-              {!isNative && (
-                <>
-                  {' · '}
-                  <a href={`https://github.com/${GITHUB_REPO}/releases/latest`} target="_blank" rel="noopener">
-                    Get the Android app
-                  </a>
-                </>
-              )}
             </p>
           </Card>
         </div>

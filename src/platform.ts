@@ -1,5 +1,6 @@
 /** Small layer over the differences between the website and the Android app (Capacitor). */
 import { Capacitor } from '@capacitor/core';
+import { signal } from '@preact/signals';
 
 export const isNative = Capacitor.isNativePlatform();
 
@@ -32,4 +33,38 @@ export function downloadFile(name: string, content: string, type: string) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+// ---------------- installing (website only)
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+export const isAndroid = /Android/i.test(ua);
+export const isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1);
+/** Opened from the home screen as an installed web app. */
+export const isStandalone = typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true);
+/** The browser's own "Install app" prompt, when it offers one (Chrome on Android and desktop). */
+export const installPrompt = signal<BeforeInstallPromptEvent | null>(null);
+/** The Android app, served next to the website (the publish workflow copies it there). */
+export const APK_URL = `${import.meta.env.BASE_URL}language-app.apk`;
+
+if (!isNative && typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    installPrompt.value = e as BeforeInstallPromptEvent;
+  });
+  window.addEventListener('appinstalled', () => (installPrompt.value = null));
+}
+
+export async function promptInstall(): Promise<boolean> {
+  const p = installPrompt.value;
+  if (!p) return false;
+  await p.prompt();
+  const { outcome } = await p.userChoice;
+  installPrompt.value = null;
+  return outcome === 'accepted';
 }

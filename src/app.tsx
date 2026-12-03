@@ -6,6 +6,7 @@ import { AuthScreen, NewPasswordScreen } from './ui/screens/AuthScreen';
 import { CreateSpaceScreen } from './ui/screens/CreateSpaceScreen';
 import { ExploreScreen } from './ui/screens/ExploreScreen';
 import { HomeScreen } from './ui/screens/HomeScreen';
+import { InstallScreen } from './ui/screens/InstallScreen';
 import { JoinScreen, pendingInvite } from './ui/screens/JoinScreen';
 import { SettingsScreen } from './ui/screens/SettingsScreen';
 import { SpaceScreen } from './ui/space/SpaceScreen';
@@ -23,6 +24,7 @@ function Screen() {
 
   // Pages anyone can open, signed in or not.
   if (first === 'explore') return <ExploreScreen />;
+  if (first === 'get') return <InstallScreen />;
   if (first === 's' && second) return <SpaceScreen key={second} id={second} section={third ?? ''} rest={rest.join('/')} query={query} />;
   if (first === 'join') return <JoinScreen key={second ?? ''} code={second} />;
 

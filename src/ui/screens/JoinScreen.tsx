@@ -39,7 +39,7 @@ export function JoinScreen({ code: fromRoute }: { code?: string }) {
   }, [code]);
 
   if (!user.value) {
-    return <AuthScreen intro="Sign in or create an account to join the circle you were invited to." />;
+    return <AuthScreen intro="Sign in or create an account to join the circle you were invited to." inviteCode={code ?? undefined} />;
   }
 
   const join = () =>

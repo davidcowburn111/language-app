@@ -125,7 +125,9 @@ async function record(page, ms = 1200) {
     // ------------------------------------------------------------ private circle
     console.log('\nPrivate circle: a teacher and a student who know each other');
     await open(page, '/');
-    await shot(page, '01-welcome');
+    await tid(page, 'install-apk').waitFor();
+    ok((await tid(page, 'install-apk').getAttribute('href')).endsWith('/language-app/language-app.apk'), 'welcome page offers the Android app from the website');
+    await shot(page, '00-welcome');
     await signUp(page, 'Asha', 'asha@example.com');
     await page.getByRole('heading', { name: 'My languages' }).waitFor();
     ok(true, 'teacher creates an account');
@@ -172,6 +174,8 @@ async function record(page, ms = 1200) {
     console.log('\nThe student joins with the code');
     await open(page, `/join/${code.replace('-', '')}`);
     await page.getByText('Sign in or create an account to join').waitFor();
+    ok((await tid(page, 'install-card').innerText()).includes(code), 'invite page offers the app, with the code to enter');
+    await shot(page, '04b-invite-link');
     await signUp(page, 'Priya', 'priya@example.com');
     await tid(page, 'invite-info').waitFor();
     ok((await tid(page, 'invite-info').innerText()).includes('Asha'), 'invite says who invited them');

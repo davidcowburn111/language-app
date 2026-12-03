@@ -5,10 +5,11 @@ import { APP_NAME } from '../../config/backend';
 import { isNative } from '../../platform';
 import { passwordRecovery, showToast } from '../../state';
 import { Card, ErrorNote, Field, Page, useAction } from '../components/common';
+import { InstallCard, offerInstall } from '../components/Install';
 
 type Mode = 'signin' | 'signup' | 'reset';
 
-export function AuthScreen({ intro }: { intro?: string }) {
+export function AuthScreen({ intro, inviteCode }: { intro?: string; inviteCode?: string }) {
   const [mode, setMode] = useState<Mode>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -37,12 +38,16 @@ export function AuthScreen({ intro }: { intro?: string }) {
   return (
     <Page>
       <div class="auth-hero">
-        <div class="logo" aria-hidden="true">
-          🗣️
-        </div>
+        <img class="logo" src={`${import.meta.env.BASE_URL}icons/icon.svg`} width={72} height={72} alt="" />
         <h1>{APP_NAME}</h1>
         <p>{intro ?? 'Learn a niche language or dialect from someone you know, or build an open library for it together.'}</p>
       </div>
+      {offerInstall() && (
+        <>
+          <InstallCard code={inviteCode} title={inviteCode ? 'Join in the app' : undefined} />
+          <h2 class="section-title center">Or use it here in your browser</h2>
+        </>
+      )}
       <Card>
         <div class="seg" role="tablist">
           <button role="tab" aria-selected={mode === 'signin'} class={mode === 'signin' ? 'on' : ''} onClick={() => (setMode('signin'), setError(null), setSent(null))}>
