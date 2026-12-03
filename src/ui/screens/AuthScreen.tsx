@@ -2,6 +2,7 @@
 import { useState } from 'preact/hooks';
 import { api } from '../../api';
 import { APP_NAME } from '../../config/backend';
+import { isNative } from '../../platform';
 import { passwordRecovery, showToast } from '../../state';
 import { Card, ErrorNote, Field, Page, useAction } from '../components/common';
 
@@ -22,7 +23,10 @@ export function AuthScreen({ intro }: { intro?: string }) {
       else if (mode === 'signup') {
         if (!name.trim()) throw new Error('Tell us your name, so your teacher or students know it’s you.');
         const { needsConfirm } = await api.signUp(email, password, name.trim());
-        if (needsConfirm) setSent(`We sent a link to ${email}. Open it to confirm your account, then sign in.`);
+        if (needsConfirm)
+          setSent(
+            `We sent a link to ${email}. Open it to confirm your account. ${isNative ? 'On this phone the link brings you straight back here, signed in; if you open it somewhere else, come back and sign in.' : 'Then sign in.'}`,
+          );
       } else {
         await api.sendPasswordReset(email);
         setSent(`If there’s an account for ${email}, a link to choose a new password is on its way.`);

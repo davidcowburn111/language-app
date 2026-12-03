@@ -1,6 +1,6 @@
 /** The real backend: Supabase (accounts, Postgres with row-level security, Storage for recordings). */
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { SITE_URL, SUPABASE_KEY, SUPABASE_URL } from '../config/backend';
+import { SUPABASE_KEY, SUPABASE_URL } from '../config/backend';
 import { isNative } from '../platform';
 import type { Api, AuthEvent, ContributeResult, Entry, EntryInput, Goal, GoalInput, Invite, InviteInfo, Member, Review, Role, Space, SpaceInput, SpaceSummary, StudySettings, User } from './types';
 
@@ -31,7 +31,14 @@ function check<T>(r: { data: T; error: { message?: string; code?: string } | nul
   return r.data;
 }
 
-const redirectTo = () => (isNative ? SITE_URL : `${location.origin}${import.meta.env.BASE_URL}`);
+/**
+ * Where email links (confirm account, reset password) send people after Supabase checks them. In the
+ * Android app that's the app itself (the languageapp://auth link, see AndroidManifest.xml); on the
+ * website it's the website. Both must be listed under Redirect URLs in Supabase's auth settings.
+ */
+export const APP_AUTH_LINK = 'languageapp://auth';
+const redirectTo = () => (isNative ? APP_AUTH_LINK : `${location.origin}${import.meta.env.BASE_URL}`);
+const HANDLED_LINK = 'langapp.handledLink';
 
 const toUser = (u: { id: string; email?: string; user_metadata?: Record<string, unknown> } | null | undefined, name?: string): User | null =>
   u ? { id: u.id, email: u.email ?? '', displayName: name ?? String(u.user_metadata?.display_name ?? '') } : null;
@@ -82,6 +89,25 @@ export class SupabaseApi implements Api {
         setTimeout(() => void this.currentUser().then((u) => cb(u ?? toUser(session?.user), ev)), 0);
       }),
     );
+    if (isNative) void client().then((sb) => this.listenForAuthLinks(sb, cb));
+  }
+
+  /** Android app: an email link opened the app (languageapp://auth#access_token=…): sign in with it. */
+  private async listenForAuthLinks(sb: SupabaseClient, cb: (user: User | null, event: AuthEvent) => void) {
+    const { App } = await import('@capacitor/app');
+    const handle = async (url: string | undefined) => {
+      if (!url?.startsWith(APP_AUTH_LINK) || sessionStorage.getItem(HANDLED_LINK) === url) return;
+      sessionStorage.setItem(HANDLED_LINK, url);
+      // Supabase puts the result after # (sometimes ?): tokens, or an error such as an expired link.
+      const params = new URLSearchParams(url.slice(APP_AUTH_LINK.length).replace(/^[/?#]+/, '').replace('#', '&'));
+      const access_token = params.get('access_token');
+      const refresh_token = params.get('refresh_token');
+      const failed = params.has('error') || params.has('error_code') || !access_token || !refresh_token || !!(await sb.auth.setSession({ access_token, refresh_token })).error;
+      if (failed) cb(await this.currentUser(), 'LINK_ERROR');
+      else if (params.get('type') === 'recovery') cb(await this.currentUser(), 'PASSWORD_RECOVERY');
+    };
+    await App.addListener('appUrlOpen', (e) => void handle(e.url));
+    await handle((await App.getLaunchUrl())?.url);
   }
 
   async signUp(email: string, password: string, displayName: string) {

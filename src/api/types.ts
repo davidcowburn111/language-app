@@ -173,7 +173,8 @@ export interface ContributeResult {
   status: EntryStatus;
 }
 
-export type AuthEvent = 'SIGNED_IN' | 'SIGNED_OUT' | 'PASSWORD_RECOVERY' | 'INITIAL';
+/** LINK_ERROR: an email link (confirm account, reset password) had expired or was already used. */
+export type AuthEvent = 'SIGNED_IN' | 'SIGNED_OUT' | 'PASSWORD_RECOVERY' | 'INITIAL' | 'LINK_ERROR';
 
 export interface Api {
   readonly kind: 'supabase' | 'memory';

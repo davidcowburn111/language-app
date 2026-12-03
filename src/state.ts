@@ -11,6 +11,7 @@ export const passwordRecovery = signal(false);
 export function startAuth() {
   api.onAuthChange((u, event) => {
     if (event === 'PASSWORD_RECOVERY') passwordRecovery.value = true;
+    if (event === 'LINK_ERROR') showToast('That email link has expired or was already used. Sign in with your password, or ask for a new link.', 7000);
     // Don't carry one person's messages over to the next person on a shared phone.
     if (!u) toast.value = null;
     user.value = u;

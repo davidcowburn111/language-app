@@ -32,7 +32,7 @@ To share: **Settings → General → Danger zone → Change visibility → Publi
 
 Project: **language-app** (`unjpjrbbjfnqnquzfvyy`).
 
-1. **Email links:** in **Authentication → URL Configuration**, set **Site URL** to `https://davidcowburn111.github.io/language-app/` and add the same address under **Redirect URLs**. Confirmation and password-reset emails then open the website.
+1. **Email links** (already set): **Authentication → URL Configuration** has **Site URL** `https://davidcowburn111.github.io/language-app/`, and **Redirect URLs** `https://davidcowburn111.github.io/language-app/**` and `languageapp://auth`. Confirmation and password-reset links opened on a phone with the Android app go straight back into the app, signed in; otherwise they open the website. (Without these, Supabase sends people to `http://localhost:3000`.)
 2. **Email sending for other people:** Supabase's built-in email only sends to members of your Supabase organization, a few emails per hour. Other people can't confirm new accounts or reset passwords until you either:
    - set up custom SMTP in **Authentication → Emails → SMTP Settings** (for example [Resend's free plan](https://resend.com/docs/send-with-supabase-smtp)), or
    - turn off **Confirm email** under **Authentication → Sign In / Providers**. That's simpler, but anyone could then sign up with an address they don't own.
