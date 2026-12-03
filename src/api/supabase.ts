@@ -1,0 +1,338 @@
+/** The real backend: Supabase (accounts, Postgres with row-level security, Storage for recordings). */
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { SITE_URL, SUPABASE_KEY, SUPABASE_URL } from '../config/backend';
+import { isNative } from '../platform';
+import type { Api, AuthEvent, ContributeResult, Entry, EntryInput, Goal, GoalInput, Invite, InviteInfo, Member, Review, Role, Space, SpaceInput, SpaceSummary, StudySettings, User } from './types';
+
+let clientP: Promise<SupabaseClient> | null = null;
+function client(): Promise<SupabaseClient> {
+  return (clientP ??= import('@supabase/supabase-js').then(({ createClient }) =>
+    createClient(SUPABASE_URL, SUPABASE_KEY, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'langapp-auth' },
+    }),
+  ));
+}
+
+export function friendlyError(e: { message?: string; code?: string } | null | undefined): string {
+  const m = e?.message ?? 'Something went wrong';
+  const code = e?.code ?? '';
+  if (code === 'email_address_not_authorized' || /not authorized/i.test(m))
+    return "The account server can't send email to that address yet. The app owner needs to set up email sending in Supabase.";
+  if (code === 'over_email_send_rate_limit' || /rate limit/i.test(m)) return 'Too many emails were sent in the last hour. Try again later.';
+  if (code === 'invalid_credentials' || /invalid login/i.test(m)) return 'Wrong email or password.';
+  if (code === 'email_not_confirmed' || /not confirmed/i.test(m)) return 'Please confirm your email first: check your inbox for the link.';
+  if (code === 'user_already_exists' || /already registered/i.test(m)) return 'There is already an account with that email. Sign in instead.';
+  if (/fetch|network/i.test(m)) return 'No connection to the server. Check your signal and try again.';
+  return m;
+}
+
+function check<T>(r: { data: T; error: { message?: string; code?: string } | null }): T {
+  if (r.error) throw new Error(friendlyError(r.error));
+  return r.data;
+}
+
+const redirectTo = () => (isNative ? SITE_URL : `${location.origin}${import.meta.env.BASE_URL}`);
+
+const toUser = (u: { id: string; email?: string; user_metadata?: Record<string, unknown> } | null | undefined, name?: string): User | null =>
+  u ? { id: u.id, email: u.email ?? '', displayName: name ?? String(u.user_metadata?.display_name ?? '') } : null;
+
+const toSummary = (r: Record<string, unknown>): SpaceSummary => ({
+  ...(r as unknown as Space),
+  my_role: (r.my_role as Role | null) ?? null,
+  entry_count: Number(r.entry_count ?? 0),
+  member_count: Number(r.member_count ?? 0),
+});
+
+const ENTRY_FIELDS = 'id, language_id, prompt_id, meaning, text, romanization, notes, category, kind, audio_path, audio_mime, status, review_note, created_by, author_name, source_entry_id, created_at, updated_at';
+
+function extFor(mime: string): string {
+  if (mime.includes('webm')) return 'webm';
+  if (mime.includes('ogg')) return 'ogg';
+  if (mime.includes('mp4') || mime.includes('aac')) return 'm4a';
+  if (mime.includes('mpeg')) return 'mp3';
+  if (mime.includes('wav')) return 'wav';
+  return 'audio';
+}
+
+const urlCache = new Map<string, { url: string; until: number }>();
+
+export class SupabaseApi implements Api {
+  readonly kind = 'supabase' as const;
+  private profileName: string | null = null;
+
+  async currentUser(): Promise<User | null> {
+    const sb = await client();
+    const { data } = await sb.auth.getSession();
+    const u = data.session?.user;
+    if (!u) return null;
+    if (this.profileName === null) {
+      const { data: p } = await sb.from('profiles').select('display_name').eq('id', u.id).maybeSingle();
+      this.profileName = (p?.display_name as string | undefined) ?? '';
+    }
+    return toUser(u, this.profileName || String(u.user_metadata?.display_name ?? ''));
+  }
+
+  onAuthChange(cb: (user: User | null, event: AuthEvent) => void): void {
+    void client().then((sb) =>
+      sb.auth.onAuthStateChange((event, session) => {
+        if (event === 'SIGNED_OUT') this.profileName = null;
+        const ev: AuthEvent | null = event === 'INITIAL_SESSION' ? 'INITIAL' : event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'PASSWORD_RECOVERY' ? event : null;
+        if (!ev) return;
+        // Don't call Supabase inside this callback (it would deadlock); look the profile up afterwards.
+        setTimeout(() => void this.currentUser().then((u) => cb(u ?? toUser(session?.user), ev)), 0);
+      }),
+    );
+  }
+
+  async signUp(email: string, password: string, displayName: string) {
+    const sb = await client();
+    const r = await sb.auth.signUp({ email, password, options: { emailRedirectTo: redirectTo(), data: { display_name: displayName } } });
+    if (r.error) throw new Error(friendlyError(r.error));
+    return { needsConfirm: !r.data.session };
+  }
+
+  async signIn(email: string, password: string) {
+    const sb = await client();
+    const r = await sb.auth.signInWithPassword({ email, password });
+    if (r.error) throw new Error(friendlyError(r.error));
+  }
+
+  async signOut() {
+    const sb = await client();
+    await sb.auth.signOut({ scope: 'local' }).catch(() => undefined);
+    this.profileName = null;
+  }
+
+  async sendPasswordReset(email: string) {
+    const sb = await client();
+    const r = await sb.auth.resetPasswordForEmail(email, { redirectTo: redirectTo() });
+    if (r.error) throw new Error(friendlyError(r.error));
+  }
+
+  async setNewPassword(password: string) {
+    const sb = await client();
+    const r = await sb.auth.updateUser({ password });
+    if (r.error) throw new Error(friendlyError(r.error));
+  }
+
+  async setDisplayName(name: string) {
+    const sb = await client();
+    const { data } = await sb.auth.getSession();
+    const id = data.session?.user.id;
+    if (!id) throw new Error('Not signed in');
+    check(await sb.from('profiles').update({ display_name: name }).eq('id', id));
+    await sb.auth.updateUser({ data: { display_name: name } });
+    this.profileName = name;
+  }
+
+  // ---------------- spaces
+  async mySpaces() {
+    const sb = await client();
+    return (check(await sb.rpc('list_spaces', { mode: 'mine', q: '' })) as Record<string, unknown>[]).map(toSummary);
+  }
+
+  async exploreOpen(query: string) {
+    const sb = await client();
+    return (check(await sb.rpc('list_spaces', { mode: 'explore', q: query.trim() })) as Record<string, unknown>[]).map(toSummary);
+  }
+
+  async getSpace(id: string) {
+    const sb = await client();
+    const rows = check(await sb.rpc('get_space', { space_id: id })) as Record<string, unknown>[];
+    return rows[0] ? toSummary(rows[0]) : null;
+  }
+
+  async createSpace(input: SpaceInput): Promise<Space> {
+    const sb = await client();
+    return check(await sb.from('languages').insert(input).select().single()) as Space;
+  }
+
+  async updateSpace(id: string, patch: Partial<Pick<Space, 'name' | 'variant' | 'region' | 'explain_in' | 'description'>>) {
+    const sb = await client();
+    check(await sb.from('languages').update(patch).eq('id', id));
+  }
+
+  async deleteSpace(id: string) {
+    const sb = await client();
+    // Recordings aren't removed by the database cascade: delete them first.
+    const paths = (check(await sb.from('entries').select('audio_path').eq('language_id', id).not('audio_path', 'is', null)) as { audio_path: string }[]).map((r) => r.audio_path);
+    for (let i = 0; i < paths.length; i += 100) await sb.storage.from('audio').remove(paths.slice(i, i + 100));
+    check(await sb.from('languages').delete().eq('id', id));
+  }
+
+  async joinOpen(id: string) {
+    const sb = await client();
+    check(await sb.rpc('join_open', { space_id: id }));
+  }
+
+  async leaveSpace(id: string) {
+    const user = await this.currentUser();
+    if (!user) return;
+    const sb = await client();
+    check(await sb.rpc('remove_member', { space_id: id, member_id: user.id }));
+  }
+
+  async members(spaceId: string): Promise<Member[]> {
+    const sb = await client();
+    return check(await sb.rpc('space_members', { space_id: spaceId })) as Member[];
+  }
+
+  async setMemberRole(spaceId: string, userId: string, role: Role) {
+    const sb = await client();
+    check(await sb.rpc('set_member_role', { space_id: spaceId, member_id: userId, new_role: role }));
+  }
+
+  async removeMember(spaceId: string, userId: string) {
+    const sb = await client();
+    check(await sb.rpc('remove_member', { space_id: spaceId, member_id: userId }));
+  }
+
+  // ---------------- invites
+  async createInvite(spaceId: string, role: 'teacher' | 'student'): Promise<Invite> {
+    const sb = await client();
+    return check(await sb.rpc('create_invite', { space_id: spaceId, invite_role: role })) as Invite;
+  }
+
+  async listInvites(spaceId: string): Promise<Invite[]> {
+    const sb = await client();
+    return check(await sb.from('invites').select('code, language_id, role, expires_at, revoked, uses, created_at').eq('language_id', spaceId).order('created_at', { ascending: false })) as Invite[];
+  }
+
+  async revokeInvite(code: string) {
+    const sb = await client();
+    check(await sb.from('invites').update({ revoked: true }).eq('code', code));
+  }
+
+  async inviteInfo(code: string): Promise<InviteInfo | null> {
+    const sb = await client();
+    const rows = check(await sb.rpc('invite_info', { invite_code: code })) as InviteInfo[];
+    return rows[0] ?? null;
+  }
+
+  async redeemInvite(code: string): Promise<string> {
+    const sb = await client();
+    return check(await sb.rpc('redeem_invite', { invite_code: code })) as string;
+  }
+
+  // ---------------- entries
+  async entries(spaceId: string): Promise<Entry[]> {
+    const sb = await client();
+    const out: Entry[] = [];
+    for (let from = 0; ; from += 1000) {
+      const page = check(await sb.from('entries').select(ENTRY_FIELDS).eq('language_id', spaceId).order('created_at').range(from, from + 999)) as Entry[];
+      out.push(...page);
+      if (page.length < 1000) return out;
+    }
+  }
+
+  async saveEntry(input: EntryInput): Promise<Entry> {
+    const sb = await client();
+    const { id, language_id, ...fields } = input;
+    if (id) return check(await sb.from('entries').update(fields).eq('id', id).select(ENTRY_FIELDS).single()) as Entry;
+    return check(await sb.from('entries').insert({ language_id, ...fields }).select(ENTRY_FIELDS).single()) as Entry;
+  }
+
+  async deleteEntry(id: string) {
+    const sb = await client();
+    const row = check(await sb.from('entries').select('audio_path').eq('id', id).maybeSingle()) as { audio_path: string | null } | null;
+    check(await sb.from('entries').delete().eq('id', id));
+    if (row?.audio_path) await sb.storage.from('audio').remove([row.audio_path]);
+  }
+
+  async reviewEntry(id: string, approve: boolean, note: string) {
+    const sb = await client();
+    check(await sb.from('entries').update({ status: approve ? 'published' : 'rejected', review_note: note }).eq('id', id));
+  }
+
+  async uploadAudio(entry: Entry, blob: Blob, mime: string): Promise<Entry> {
+    const sb = await client();
+    const base = mime.split(';')[0]!.trim() || 'audio/webm';
+    const path = `${entry.language_id}/${entry.id}/${Date.now().toString(36)}.${extFor(base)}`;
+    check(await sb.storage.from('audio').upload(path, blob, { contentType: base, upsert: false }));
+    const updated = check(await sb.from('entries').update({ audio_path: path, audio_mime: base }).eq('id', entry.id).select(ENTRY_FIELDS).single()) as Entry;
+    if (entry.audio_path && entry.audio_path !== path) await sb.storage.from('audio').remove([entry.audio_path]);
+    return updated;
+  }
+
+  async removeAudio(entry: Entry): Promise<Entry> {
+    const sb = await client();
+    const updated = check(await sb.from('entries').update({ audio_path: null, audio_mime: null }).eq('id', entry.id).select(ENTRY_FIELDS).single()) as Entry;
+    if (entry.audio_path) await sb.storage.from('audio').remove([entry.audio_path]);
+    return updated;
+  }
+
+  async audioUrl(path: string): Promise<string> {
+    const hit = urlCache.get(path);
+    if (hit && hit.until > Date.now()) return hit.url;
+    const sb = await client();
+    const r = await sb.storage.from('audio').createSignedUrl(path, 3600);
+    if (r.error || !r.data) throw new Error(friendlyError(r.error));
+    urlCache.set(path, { url: r.data.signedUrl, until: Date.now() + 50 * 60_000 });
+    return r.data.signedUrl;
+  }
+
+  async contributeEntries(entryIds: string[], targetSpaceId: string): Promise<ContributeResult> {
+    const sb = await client();
+    const rows = check(await sb.rpc('contribute_entries', { entry_ids: entryIds, target: targetSpaceId })) as {
+      source_id: string;
+      new_id: string;
+      source_audio_path: string | null;
+      audio_mime: string | null;
+      status: Entry['status'];
+    }[];
+    // Copy each recording next to its new entry.
+    for (const r of rows) {
+      if (!r.source_audio_path) continue;
+      const file = r.source_audio_path.split('/').pop()!;
+      const dest = `${targetSpaceId}/${r.new_id}/${file}`;
+      const copied = await sb.storage.from('audio').copy(r.source_audio_path, dest);
+      if (!copied.error) await sb.from('entries').update({ audio_path: dest, audio_mime: r.audio_mime }).eq('id', r.new_id);
+    }
+    return { copied: rows.length, status: rows[0]?.status ?? 'pending' };
+  }
+
+  // ---------------- goals, settings, progress
+  async goals(spaceId: string): Promise<Goal[]> {
+    const sb = await client();
+    return check(await sb.from('goals').select('id, language_id, title, why, target_date, template_id, items, shared, status, created_by, created_at').eq('language_id', spaceId).order('created_at', { ascending: false })) as Goal[];
+  }
+
+  async saveGoal(input: GoalInput): Promise<Goal> {
+    const sb = await client();
+    const { id, language_id, shared, ...fields } = input;
+    if (id) return check(await sb.from('goals').update(fields).eq('id', id).select().single()) as Goal;
+    return check(await sb.from('goals').insert({ language_id, shared, ...fields }).select().single()) as Goal;
+  }
+
+  async deleteGoal(id: string) {
+    const sb = await client();
+    check(await sb.from('goals').delete().eq('id', id));
+  }
+
+  async studySettings(spaceId: string): Promise<StudySettings[]> {
+    const sb = await client();
+    return check(await sb.from('study_settings').select('user_id, language_id, study_days, daily_minutes').eq('language_id', spaceId)) as StudySettings[];
+  }
+
+  async saveStudySettings(spaceId: string, days: number[], minutes: number) {
+    const user = await this.currentUser();
+    if (!user) throw new Error('Not signed in');
+    const sb = await client();
+    check(await sb.from('study_settings').upsert({ user_id: user.id, language_id: spaceId, study_days: days, daily_minutes: minutes, updated_at: new Date().toISOString() }));
+  }
+
+  async reviews(spaceId: string): Promise<Review[]> {
+    const sb = await client();
+    const out: Review[] = [];
+    for (let from = 0; ; from += 1000) {
+      const page = check(await sb.from('reviews').select('user_id, entry_id, language_id, box, due_on, first_seen, reps, lapses').eq('language_id', spaceId).range(from, from + 999)) as Review[];
+      out.push(...page);
+      if (page.length < 1000) return out;
+    }
+  }
+
+  async saveReview(review: Review) {
+    const sb = await client();
+    check(await sb.from('reviews').upsert({ ...review, updated_at: new Date().toISOString() }));
+  }
+}
