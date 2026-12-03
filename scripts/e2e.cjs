@@ -201,6 +201,27 @@ async function record(page, ms = 1200) {
     ok(await tid(page, 'session-done').isVisible(), `student finishes today’s practice (${learned} new words)`);
     ok(learned > 0, 'today’s plan introduced the recorded words');
     await shot(page, '07-session-done');
+
+    console.log('\nHands-free audio lesson');
+    await page.evaluate(() => localStorage.setItem('langapp.lessonPace', '25'));
+    await open(page, `/s/${circle}`);
+    await tid(page, 'open-lesson').click();
+    await tid(page, 'start-lesson').waitFor();
+    ok((await tid(page, 'lesson-preview').innerText()).includes('to practise'), 'lesson setup shows what the lesson covers');
+    await shot(page, '07b-lesson-setup');
+    await tid(page, 'start-lesson').click();
+    await tid(page, 'lesson-running').waitFor();
+    await page.waitForFunction(() => /Remember|Listening|Your turn|Listen/.test(document.querySelector('[data-testid=lesson-phase]')?.textContent ?? ''), null, { timeout: 15000 });
+    ok(true, 'lesson plays hands-free (prompt, pause to answer, recording)');
+    await shot(page, '07c-lesson-running');
+    await tid(page, 'lesson-pause').click();
+    ok(await visible(tid(page, 'lesson-resume')), 'lesson can be paused');
+    await tid(page, 'lesson-resume').click();
+    await tid(page, 'lesson-missed').click();
+    ok(await visible(page.getByText('It’ll come back soon')), '“I missed that one” brings the phrase back later');
+    await tid(page, 'lesson-done').waitFor({ timeout: 60000 });
+    ok((await tid(page, 'lesson-done').innerText()).includes('to go over again'), 'lesson ends with a summary and saves progress');
+    await shot(page, '07d-lesson-done');
     await signOut(page);
 
     console.log('\nA different teacher with a same-name language gets a separate space');

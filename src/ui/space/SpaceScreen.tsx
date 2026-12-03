@@ -1,5 +1,6 @@
 /** A space (private circle or open project): loads its data and shows the right section. */
 import { api } from '../../api';
+import type { Review } from '../../api/types';
 import { ROLE_LABEL, can } from '../../domain/permissions';
 import { go, showToast, user, errorText } from '../../state';
 import { Empty, ErrorNote, Header, Page, Spinner, useLoad } from '../components/common';
@@ -15,6 +16,7 @@ import { QuizScreen } from './QuizScreen';
 import { MembersScreen } from './MembersScreen';
 import { ContributeScreen } from './ContributeScreen';
 import { SpaceSettingsScreen } from './SpaceSettingsScreen';
+import { LessonScreen } from './LessonScreen';
 
 async function loadSpace(id: string): Promise<SpaceData | 'missing'> {
   const space = await api.getSpace(id);
@@ -34,6 +36,8 @@ export interface SectionProps {
   data: SpaceData;
   reload: () => void;
   setData: (d: SpaceData) => void;
+  /** Keep the space's data up to date after saving progress, so other sections don't use stale reviews. */
+  keepReview: (r: Review) => void;
 }
 
 export function SpaceScreen({ id, section, rest, query }: { id: string; section: string; rest: string; query: URLSearchParams }) {
@@ -70,7 +74,9 @@ export function SpaceScreen({ id, section, rest, query }: { id: string; section:
   const { space } = data;
   const role = space.my_role;
   const member = !!role;
-  const props: SectionProps = { data, reload, setData: (d) => setData(d) };
+  const keepReview = (r: Review) =>
+    setData((d) => (d && d !== 'missing' ? { ...d, reviews: [...d.reviews.filter((x) => !(x.user_id === r.user_id && x.entry_id === r.entry_id)), r] } : d));
+  const props: SectionProps = { data, reload, setData: (d) => setData(d), keepReview };
   const base = `/s/${space.id}`;
 
   const tabs: [string, string][] = [];
@@ -113,6 +119,9 @@ export function SpaceScreen({ id, section, rest, query }: { id: string; section:
     case 'quiz':
       body = <QuizScreen {...props} />;
       break;
+    case 'lesson':
+      body = <LessonScreen {...props} />;
+      break;
     case 'members':
       body = <MembersScreen {...props} />;
       break;
@@ -153,7 +162,7 @@ export function SpaceScreen({ id, section, rest, query }: { id: string; section:
       />
       <nav class="tabs" aria-label="Sections">
         {tabs.map(([key, label]) => (
-          <a key={key} href={`#${base}${key ? `/${key}` : ''}`} class={sec === key || (key === 'teach' && sec === 'entry') || (key === 'goal' && sec === 'goal') ? 'on' : ''} data-testid={`tab-${key || 'home'}`}>
+          <a key={key} href={`#${base}${key ? `/${key}` : ''}`} class={sec === key || (key === 'teach' && sec === 'entry') || (key === 'today' && sec === 'lesson') ? 'on' : ''} data-testid={`tab-${key || 'home'}`}>
             {label}
           </a>
         ))}

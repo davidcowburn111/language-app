@@ -29,7 +29,7 @@ function buildSession(fresh: Entry[], due: Entry[]): CardItem[] {
   return [...fresh.map((entry) => ({ kind: 'learn' as const, entry })), ...shuffle([...fresh, ...due]).map((entry) => ({ kind: 'recall' as const, entry }))];
 }
 
-export function TodayScreen({ data, reload }: SectionProps) {
+export function TodayScreen({ data, reload, keepReview }: SectionProps) {
   const uid = user.value!.id;
   const day = today();
   const { plan, goal } = useMemo(() => planFor(data, uid, day), [data, uid, day]);
@@ -51,6 +51,7 @@ export function TodayScreen({ data, reload }: SectionProps) {
     m.set(card.entry.id, next);
     setMine(m);
     api.saveReview(next).catch((e) => showToast(`Couldn’t save progress: ${errorText(e)}`));
+    keepReview(next);
     setStats((s) => ({ learned: s.learned + (prev ? 0 : 1), reviewed: s.reviewed + 1, again: s.again + (g === 'again' ? 1 : 0) }));
     // Missed words come back at the end of today's session.
     if (g === 'again') setCards((c) => [...c, { kind: 'recall', entry: card.entry }]);
@@ -105,6 +106,11 @@ export function TodayScreen({ data, reload }: SectionProps) {
             >
               Practise words I know
             </button>
+          )}
+          {data.entries.some((e) => e.status === 'published' && e.audio_path) && (
+            <a class="btn" href={`${base}/lesson`}>
+              🎧 Audio lesson (hands-free)
+            </a>
           )}
           {data.entries.filter((e) => e.status === 'published').length >= 4 && (
             <a class="btn" href={`${base}/quiz`}>

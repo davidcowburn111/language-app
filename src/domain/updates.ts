@@ -34,5 +34,5 @@ export function planUpdate(latest: LatestUpdate | null | undefined, current: { w
  */
 export function isBusyRoute(route: string): boolean {
   const path = route.split('?')[0] ?? '';
-  return /\/s\/[^/]+\/(entry|today|quiz|contribute)(\/|$)/.test(path) || /\/s\/[^/]+\/goal\/edit$/.test(path);
+  return /\/s\/[^/]+\/(entry|today|quiz|contribute|lesson)(\/|$)/.test(path) || /\/s\/[^/]+\/goal\/edit$/.test(path);
 }

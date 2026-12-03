@@ -27,8 +27,41 @@ export async function play(pathOrUrl: string, isUrl = false): Promise<void> {
 
 export function stop() {
   if (current) {
-    current.pause();
+    const a = current;
     current = null;
+    a.pause();
+    a.dispatchEvent(new Event('stopped'));
   }
   playing.value = null;
+}
+
+/**
+ * Play a recording and wait until it has finished (or was stopped, failed or ran far too long).
+ * Resolves with how long it took, in seconds, so lessons can time their pauses to the real recording.
+ */
+export async function playToEnd(path: string): Promise<number> {
+  stop();
+  const url = await api.audioUrl(path);
+  if (!url) return 0;
+  const a = new Audio(url);
+  current = a;
+  playing.value = path;
+  const started = performance.now();
+  await new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(guard);
+      resolve();
+    };
+    // Recordings are at most 30 seconds.
+    const guard = setTimeout(done, 35_000);
+    a.onended = a.onerror = done;
+    a.addEventListener('stopped', done);
+    a.play().catch(done);
+  });
+  if (current === a) {
+    current = null;
+    playing.value = null;
+  }
+  const measured = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : (performance.now() - started) / 1000;
+  return Math.min(30, measured);
 }

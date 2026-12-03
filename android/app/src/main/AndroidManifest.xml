@@ -45,6 +45,13 @@
 
     <!-- Permissions -->
 
+    <!-- Text-to-speech for the audio lessons' narrator (needed to find the speech engine on Android 11+). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Teachers record words and phrases -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />

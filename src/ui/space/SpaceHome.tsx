@@ -114,6 +114,11 @@ export function SpaceHome({ data }: SectionProps) {
                     : 'Nothing to learn yet: words appear here once they’re recorded.'}
             </p>
           )}
+          {data.entries.some((e) => e.status === 'published' && e.audio_path) && (
+            <a class="btn btn-block" href={`${base}/lesson`} data-testid="open-lesson">
+              🎧 Audio lesson (hands-free)
+            </a>
+          )}
           {data.entries.filter((e) => e.status === 'published').length >= 4 && (
             <a class="link" href={`${base}/quiz`}>
               Take a quiz →

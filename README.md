@@ -16,6 +16,8 @@ On an Android phone it offers **Install on Android** (the app is served from the
 
 **Students** get a plan: each study day, a few new words (listen, then say them), then spaced-repetition practice on new and earlier words, and quizzes. The plan is recomputed every day from the goal, the target date, which words are recorded, the student's study days and minutes per day, and how they've been doing. Missed days are spread over the days left; if the goal no longer fits, it says so and suggests a later date.
 
+**Audio lessons** (Home or Practice → *Audio lesson*) are hands-free, for a walk or the car: 10, 20 or 30 minutes. The phone reads each prompt aloud (its own text-to-speech), pauses for the learner to say the answer out loud, then plays the teacher's recording to check against. A handful of new phrases per lesson come back after about 5 seconds, 25 seconds, 2 minutes and 10 minutes (graduated-interval recall, after Paul Pimsleur's 1967 memory schedule), with phrases already learned filling the gaps, sometimes as "what does this mean?" listening checks. Controls: pause, repeat, skip, *I missed that one* (it comes back a few phrases later), and *Show writing* (off by default: audio only). Progress goes into the same spaced repetition as Practice. If the device has no voice, the prompts are shown on screen instead.
+
 **Roles** are per space: *teacher / student* in private circles, *maintainer / trusted contributor / contributor* in open projects. The database enforces them with row-level security ([`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql)); [`supabase/tests/rls.sql`](supabase/tests/rls.sql) checks 62 rules against the live database.
 
 **Joining a private circle** needs an invite from a teacher: an 8-character code, a link, or a QR code to scan in person. Codes last 14 days and can be revoked.
@@ -37,7 +39,7 @@ Free Supabase projects pause after a week without activity. The **Keep the datab
 
 Install it from https://davidcowburn111.github.io/language-app/ on the phone: tap **Install on Android**, open the downloaded file and allow installing from the browser if Android asks. New versions install over the old one (download again from the same link).
 
-**Updates install by themselves.** Each publish also puts the app's web code on the website as a live update (`app-update/latest.json` plus the files, with checksums). The installed app checks when it's opened, when it comes back to the screen, and every hour; it downloads only the files that changed and switches over when it was just opened or next goes to the background, never during a recording, a practice session, a quiz or while editing. Only when the Android side itself changes (new permissions or native plugins, detected by `scripts/native-hash.mjs`) does the app show **A new version of the app is ready → Install**, because Android always asks before installing an app from outside the Play Store. The website updates itself the same way through its service worker. **Settings → Updates → Check for updates** checks straight away.
+**Updates install by themselves.** Each publish also puts the app's web code on the website as a live update (`app-update/latest.json` plus the files, with checksums). The installed app checks when it's opened, when it comes back to the screen, and every hour; it downloads only the files that changed and switches over when it was just opened or next goes to the background, never during a recording, a practice session, an audio lesson, a quiz or while editing. Only when the Android side itself changes (new permissions or native plugins, detected by `scripts/native-hash.mjs`) does the app show **A new version of the app is ready → Install**, because Android always asks before installing an app from outside the Play Store. The website updates itself the same way through its service worker. **Settings → Updates → Check for updates** checks straight away.
 
 **Signing.** Android only installs an update signed with the same key as the installed version, so the key is kept in the repo (`android/app/language-app-release.p12`, password `language-app-sideload`) and every build uses it. Anyone with the repo could sign an APK with it. To use a private key instead, add repository secrets `ANDROID_KEYSTORE_BASE64` (base64 of a `.p12`) and `ANDROID_KEYSTORE_PASSWORD`; switching keys means uninstalling the old app once.
 
@@ -50,13 +52,13 @@ npm ci
 npm run dev          # website against the real Supabase project
 npm run dev:memory   # website with an in-browser fake server (no accounts needed)
 npm run typecheck
-npm test             # unit tests: study plan, spaced repetition, quiz, roles, invites, prompt ids
+npm test             # unit tests: study plan, spaced repetition, audio lesson schedule, quiz, roles, invites, prompt ids
 npm run build:e2e && npm run e2e   # both flows in an emulated Pixel 7 with a fake microphone
 npm run build        # website → dist/
 npm run build:app    # Android web assets → android/
 ```
 
-- `src/domain/`: the study-plan engine (`plan.ts`), spaced repetition (`srs.ts`), quizzes, roles, invite codes. Pure and unit-tested.
+- `src/domain/`: the study-plan engine (`plan.ts`), spaced repetition (`srs.ts`), audio lesson schedule (`audioLesson.ts`), quizzes, roles, invite codes. Pure and unit-tested.
 - `src/content/prompts.ts`: the prompt library. **Prompt ids are stable**: entries and goals point at them. Add prompts freely and fix wording, but never change or remove an id (a test checks against `tests/unit/prompt-ids.txt`).
 - `src/content/goals.ts`: ready-made goals.
 - `src/api/`: the data layer, `supabase.ts` (real) and `memory.ts` (in-browser fake for tests).
