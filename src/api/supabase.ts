@@ -270,6 +270,27 @@ export class SupabaseApi implements Api {
     return check(await sb.from('entries').insert({ language_id, ...fields }).select(ENTRY_FIELDS).single()) as Entry;
   }
 
+  async importEntries(spaceId: string, inputs: EntryInput[]): Promise<Entry[]> {
+    const sb = await client();
+    const out: Entry[] = [];
+    for (let i = 0; i < inputs.length; i += 200) {
+      const rows = inputs.slice(i, i + 200).map(({ id: _id, ...fields }) => ({ ...fields, language_id: spaceId, status: 'draft' }));
+      out.push(...(check(await sb.from('entries').insert(rows).select(ENTRY_FIELDS)) as Entry[]));
+    }
+    return out;
+  }
+
+  async publishDrafts(spaceId: string, entryIds: string[]): Promise<Entry[]> {
+    const sb = await client();
+    const out: Entry[] = [];
+    // The database turns this into "pending" for people whose additions need review.
+    for (let i = 0; i < entryIds.length; i += 100) {
+      const ids = entryIds.slice(i, i + 100);
+      out.push(...(check(await sb.from('entries').update({ status: 'published' }).eq('language_id', spaceId).eq('status', 'draft').in('id', ids).select(ENTRY_FIELDS)) as Entry[]));
+    }
+    return out;
+  }
+
   async deleteEntry(id: string) {
     const sb = await client();
     const row = check(await sb.from('entries').select('audio_path').eq('id', id).maybeSingle()) as { audio_path: string | null } | null;

@@ -372,6 +372,48 @@ export class MemoryApi implements Api {
     return clone(e);
   }
 
+  async importEntries(spaceId: string, inputs: EntryInput[]) {
+    await delay();
+    const me = this.me();
+    if (!can(this.role(spaceId), 'addEntry')) throw new Error('Only teachers and contributors can add words.');
+    const added = inputs.map(
+      (input): Entry => ({
+        ...input,
+        id: uuid(),
+        language_id: spaceId,
+        status: 'draft',
+        audio_path: null,
+        audio_mime: null,
+        review_note: '',
+        created_by: me,
+        author_name: this.user(me)?.displayName ?? '',
+        source_entry_id: null,
+        created_at: now(),
+        updated_at: now(),
+      }),
+    );
+    this.db.entries.push(...added);
+    this.save();
+    return clone(added);
+  }
+
+  async publishDrafts(spaceId: string, entryIds: string[]) {
+    await delay();
+    const me = this.me();
+    const role = this.role(spaceId);
+    const ids = new Set(entryIds);
+    const out: Entry[] = [];
+    for (const e of this.db.entries) {
+      if (!ids.has(e.id) || e.language_id !== spaceId || e.status !== 'draft') continue;
+      if (!(can(role, 'review') || (e.created_by === me && can(role, 'addEntry')))) continue;
+      e.status = effectiveStatus(role, 'published');
+      e.updated_at = now();
+      out.push(clone(e));
+    }
+    this.save();
+    return out;
+  }
+
   async deleteEntry(id: string) {
     const me = this.me();
     const e = this.db.entries.find((x) => x.id === id);

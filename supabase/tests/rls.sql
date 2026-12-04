@@ -333,6 +333,30 @@ begin
     s := coalesce(array_to_string(public.skip_prompts(lo, array['greet.bye'], true), ','), 'null');
     results := array_append(results, (format('%s|maintainer hides prompts in the open project|%s', s = 'greet.bye', s))::text);
 
+    -- ---------- importing from a book: many drafts at once, then publishing them ----------
+    perform set_config('request.jwt.claims', json_build_object('sub', K, 'role', 'authenticated')::text, true);
+    insert into public.entries (language_id, prompt_id, meaning, text, notes, category, kind, status)
+    values (lo, null, 'house (import)', 'घर', 'From “Primer”, p. 3.', 'home', 'word', 'draft'),
+           (lo, 'nature.rain', 'rain (import)', 'पावस', 'From “Primer”, p. 4.', 'nature', 'word', 'draft');
+    select count(*) into n from public.entries where language_id = lo and created_by = K and meaning like '% (import)' and status = 'draft';
+    results := array_append(results, (format('%s|contributor imports several drafts at once|%s', n = 2, n))::text);
+    perform set_config('request.jwt.claims', json_build_object('sub', R, 'role', 'authenticated')::text, true);
+    select count(*) into n from public.entries where language_id = lo and meaning like '% (import)';
+    results := array_append(results, (format('%s|imported drafts are hidden from other contributors|%s', n = 0, n))::text);
+    perform set_config('request.jwt.claims', json_build_object('sub', K, 'role', 'authenticated')::text, true);
+    update public.entries set status = 'published' where language_id = lo and status = 'draft' and meaning like '% (import)';
+    select string_agg(distinct status, ',') into s from public.entries where language_id = lo and created_by = K and meaning like '% (import)';
+    results := array_append(results, (format('%s|contributor publishing imported drafts sends them for review|%s', s = 'pending', s))::text);
+    perform set_config('request.jwt.claims', json_build_object('sub', M, 'role', 'authenticated')::text, true);
+    insert into public.entries (language_id, meaning, text, status) values (lo, 'sun (import)', 'सूर्य', 'draft'), (lo, 'moon (import)', 'चंद्र', 'draft');
+    update public.entries set status = 'published' where language_id = lo and status = 'draft' and created_by = M and meaning like '% (import)';
+    select string_agg(distinct status, ',') into s from public.entries where language_id = lo and created_by = M and meaning like '% (import)';
+    results := array_append(results, (format('%s|maintainer publishes imported drafts straight away|%s', s = 'published', s))::text);
+    perform set_config('request.jwt.claims', json_build_object('sub', R, 'role', 'authenticated')::text, true);
+    update public.entries set status = 'published' where language_id = lo and created_by = K and meaning like '% (import)';
+    get diagnostics n = row_count;
+    results := array_append(results, (format('%s|others cannot publish someone else’s imports|%s', n = 0, n))::text);
+
     -- ---------- leaving ----------
     perform set_config('role', 'authenticated', true);
     perform set_config('request.jwt.claims', json_build_object('sub', A, 'role', 'authenticated')::text, true);

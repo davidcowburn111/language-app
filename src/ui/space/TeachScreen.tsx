@@ -1,5 +1,8 @@
 /** Teachers and contributors: work through the prompt library, most-needed first. */
 import { useState } from 'preact/hooks';
+import { api } from '../../api';
+import { needsVoice } from '../../domain/importFile';
+import { errorText, showToast } from '../../state';
 import { CATEGORIES, PROMPT_BY_ID, categoryTitle } from '../../content/prompts';
 import { relativeDay, today } from '../../domain/dates';
 import { can } from '../../domain/permissions';
@@ -25,6 +28,25 @@ export function TeachScreen({ data, setData }: SectionProps) {
   const hide = async (promptId: string) => {
     const d = await setHidden(data, [promptId], true);
     if (d) setData(d);
+  };
+  const voice = needsVoice(data.entries, uid);
+  const written = voice.filter((e) => e.text || e.romanization);
+  const reviewed = isOpen && !can(data.space.my_role, 'publish');
+  const [publishing, setPublishing] = useState(false);
+  const publishWritten = async () => {
+    const what = reviewed ? `Send ${written.length} written drafts for review` : `Publish ${written.length} written drafts`;
+    if (!confirm(`${what} without a recording? Learners will see the writing but won’t hear it until someone records it.`)) return;
+    setPublishing(true);
+    try {
+      const saved = await api.publishDrafts(data.space.id, written.map((e) => e.id));
+      const byId = new Map(saved.map((e) => [e.id, e]));
+      setData({ ...data, entries: data.entries.map((e) => byId.get(e.id) ?? e) });
+      showToast(reviewed ? `Sent ${saved.length} for review ✓` : `Published ${saved.length} ✓`);
+    } catch (e) {
+      showToast(errorText(e));
+    } finally {
+      setPublishing(false);
+    }
   };
   const remaining = new Map<string, number>();
   for (const t of queue) {
@@ -63,7 +85,29 @@ export function TeachScreen({ data, setData }: SectionProps) {
           </p>
         )}
         {isOpen && !can(data.space.my_role, 'publish') && <p class="small muted">Your additions are checked by a maintainer before everyone can see them.</p>}
+        <a class="btn btn-small btn-ghost" href={`${base}/import`} data-testid="open-import">
+          📖 Import words from a book or PDF
+        </a>
       </Card>
+
+      {voice.length > 0 && (
+        <Card class="stack-sm" data-testid="voice-card">
+          <h3 class="card-title">
+            🎙 Needs your voice <span class="muted" data-testid="voice-count">{voice.length}</span>
+          </h3>
+          <p class="small muted">Drafts with no recording yet, such as words imported from a book. A real speaker’s voice is what learners hear.</p>
+          <div class="row">
+            <a class="btn btn-primary btn-small" href={`${base}/entry/${voice[0]!.id}?voice=1`} data-testid="voice-start">
+              Record them
+            </a>
+            {written.length > 0 && (
+              <button class="btn btn-small" disabled={publishing} onClick={() => void publishWritten()} data-testid="voice-publish-all">
+                {reviewed ? 'Send' : 'Publish'} {written.length} without recording
+              </button>
+            )}
+          </div>
+        </Card>
+      )}
 
       {next && (
         <Card class="next-prompt">

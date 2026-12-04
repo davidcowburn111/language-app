@@ -222,6 +222,10 @@ export interface Api {
   // Entries and recordings
   entries(spaceId: string): Promise<Entry[]>;
   saveEntry(input: EntryInput): Promise<Entry>;
+  /** Add many entries at once (an imported book): always saved as drafts. */
+  importEntries(spaceId: string, inputs: EntryInput[]): Promise<Entry[]>;
+  /** Publish (or send for review) several of your drafts at once. Returns them as saved. */
+  publishDrafts(spaceId: string, entryIds: string[]): Promise<Entry[]>;
   deleteEntry(id: string): Promise<void>;
   reviewEntry(id: string, approve: boolean, note: string): Promise<void>;
   uploadAudio(entry: Entry, blob: Blob, mime: string): Promise<Entry>;

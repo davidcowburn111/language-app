@@ -255,6 +255,57 @@ async function record(page, ms = 1200) {
     ok(await visible(tid(page, 'bank-empty')), 'a language can start with no built-in words (word bank: none)');
     await tid(page, 'tab-library').click();
     ok(await visible(page.getByText('The library is empty')), 'it does not share Asha’s words');
+
+    console.log('\nImporting words from a book (file written by Claude)');
+    await tid(page, 'tab-teach').click();
+    await tid(page, 'open-import').click();
+    await tid(page, 'import-steps').waitFor();
+    await tid(page, 'import-copy').click();
+    await shot(page, '09b-import-start');
+    const bookFile = (entries) =>
+      JSON.stringify({ format: 'language-app-import', version: 1, language: 'Konkani', variant: 'Goan', source: { title: 'A Goan Primer', author: 'J. Example', year: '1911', kind: 'textbook', pronunciation_key: 'x is said like sh' }, entries });
+    const part1 = bookFile([
+      { text: 'नमस्कार', romanization: 'namaskar', meaning: 'Hello', kind: 'word', category: 'greet', page: '3', quote: 'नमस्कार, hello', evidence: 'glossed' },
+      { text: 'उदक', romanization: 'udok', meaning: 'water', kind: 'word', category: 'food', page: '7', evidence: 'glossed' },
+      { text: 'म्हजो गांव', meaning: 'my home village', kind: 'phrase', category: 'places', page: '9', evidence: 'aligned' },
+      { text: 'उदक', romanization: 'udok', meaning: 'Water', page: '12', evidence: 'glossed' },
+      { text: 'मार्जार', meaning: 'perhaps a cat', evidence: 'inferred' },
+      { text: '', meaning: 'nothing in the language' },
+    ]);
+    await page.fill('[data-testid=import-paste]', 'Here is the file:\n```json\n' + part1 + '\n```\nI finished at page 12.');
+    await tid(page, 'import-check').click();
+    await tid(page, 'import-group-prompt').waitFor();
+    ok((await countOf(page, '[data-testid=import-group-prompt] [data-testid=import-row]', 2)) === 2, 'words matching built-in prompts are found (hello, water)');
+    ok((await countOf(page, '[data-testid=import-group-new] [data-testid=import-row]', 1)) === 1, 'other words come in as new words');
+    ok((await visible(tid(page, 'import-left-guess'))) && (await visible(tid(page, 'import-left-repeat'))) && (await visible(tid(page, 'import-problems'))), 'guesses, repeats and unusable entries are left out');
+    await shot(page, '09c-import-review');
+    await tid(page, 'import-go').click();
+    await tid(page, 'import-done').waitFor();
+    ok((await tid(page, 'import-done').innerText()).includes('3 words imported as drafts'), 'the chosen words are imported as drafts');
+    await tid(page, 'import-record').click();
+    await tid(page, 'voice-banner').waitFor();
+    ok((await tid(page, 'voice-banner').innerText()).includes('3 left'), 'recording imported words one after another');
+    ok((await page.inputValue('textarea[name=notes]')).includes('From “A Goan Primer” (J. Example, 1911), p. 3.'), 'imported words credit the book and page');
+    await record(page);
+    await tid(page, 'save-next').click();
+    await page.getByText('Needs your voice: 2 left').waitFor();
+    ok(true, 'after saving, the next word that needs a voice opens');
+    await tid(page, 'tab-teach').click();
+    ok((await tid(page, 'voice-count').innerText()) === '2', 'Teach shows what still needs a voice');
+    await tid(page, 'voice-publish-all').click();
+    await tid(page, 'voice-card').waitFor({ state: 'detached' });
+    ok(true, 'written drafts can be published without a recording');
+    await tid(page, 'tab-library').click();
+    ok((await countOf(page, '[data-testid=entry-row]', 3)) === 3, 'the book’s words are in the library');
+    await open(page, `/s/${other}/import`);
+    const part2 = bookFile([{ text: 'घर', romanization: 'ghor', meaning: 'house', page: '14' }]);
+    await tid(page, 'import-file').setInputFiles([
+      { name: 'part1.json', mimeType: 'application/json', buffer: Buffer.from(part1) },
+      { name: 'part2.json', mimeType: 'application/json', buffer: Buffer.from(part2) },
+    ]);
+    await tid(page, 'import-left-have').waitFor();
+    ok((await tid(page, 'import-left-have').innerText()).includes('3'), 'importing again skips words already in the library');
+    ok((await tid(page, 'import-go').innerText()).includes('Import 1 as drafts'), 'several parts can be imported together');
     await open(page, `/s/${circle}`);
     ok(await visible(page.getByText('This space isn’t available')), 'Ravi cannot open Asha’s circle');
     await signOut(page);
@@ -292,6 +343,13 @@ async function record(page, ms = 1200) {
     ok(true, 'contributor’s addition is sent for review');
     await tid(page, 'tab-library').click();
     ok(await visible(page.getByText('waiting for review')), 'contributor sees it as waiting for review');
+    await open(page, `/s/${project}/import`);
+    await page.fill('[data-testid=import-paste]', JSON.stringify({ format: 'language-app-import', version: 1, source: { title: 'Old hymn book' }, entries: [{ text: 'देव', meaning: 'God' }] }));
+    await tid(page, 'import-check').click();
+    await tid(page, 'import-rights').waitFor();
+    ok(await tid(page, 'import-go').isDisabled(), 'open projects: importing needs a rights confirmation');
+    await tid(page, 'import-rights').check();
+    ok(await tid(page, 'import-go').isEnabled(), 'once confirmed, the import can go ahead');
     await signOut(page);
 
     await open(page, `/s/${project}/library`);

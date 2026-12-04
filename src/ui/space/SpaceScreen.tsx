@@ -17,6 +17,7 @@ import { MembersScreen } from './MembersScreen';
 import { ContributeScreen } from './ContributeScreen';
 import { SpaceSettingsScreen } from './SpaceSettingsScreen';
 import { LessonScreen } from './LessonScreen';
+import { ImportScreen } from './ImportScreen';
 
 async function loadSpace(id: string): Promise<SpaceData | 'missing'> {
   const space = await api.getSpace(id);
@@ -108,7 +109,10 @@ export function SpaceScreen({ id, section, rest, query }: { id: string; section:
       body = <TeachScreen {...props} />;
       break;
     case 'entry':
-      body = <EntryEditor key={`${rest}:${query.get('prompt') ?? ''}`} {...props} entryId={rest === 'new' ? null : rest} promptId={query.get('prompt')} />;
+      body = <EntryEditor key={`${rest}:${query.get('prompt') ?? ''}`} {...props} entryId={rest === 'new' ? null : rest} promptId={query.get('prompt')} voice={query.get('voice') === '1'} />;
+      break;
+    case 'import':
+      body = <ImportScreen {...props} />;
       break;
     case 'review':
       body = <ReviewScreen {...props} />;
@@ -162,7 +166,7 @@ export function SpaceScreen({ id, section, rest, query }: { id: string; section:
       />
       <nav class="tabs" aria-label="Sections">
         {tabs.map(([key, label]) => (
-          <a key={key} href={`#${base}${key ? `/${key}` : ''}`} class={sec === key || (key === 'teach' && sec === 'entry') || (key === 'today' && sec === 'lesson') ? 'on' : ''} data-testid={`tab-${key || 'home'}`}>
+          <a key={key} href={`#${base}${key ? `/${key}` : ''}`} class={sec === key || (key === 'teach' && (sec === 'entry' || sec === 'import')) || (key === 'today' && sec === 'lesson') ? 'on' : ''} data-testid={`tab-${key || 'home'}`}>
             {label}
           </a>
         ))}

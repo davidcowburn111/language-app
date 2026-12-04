@@ -30,7 +30,7 @@ describe('automatic updates', () => {
     expect(planUpdate(latest(), { webBuild: 0, nativeHash: 'dev' }).kind).toBe('none');
   });
   it('waits while someone is recording, practising, quizzing or editing', () => {
-    for (const r of ['/s/abc/entry/new?prompt=greet.hello', '/s/abc/entry/123', '/s/abc/today', '/s/abc/quiz', '/s/abc/goal/edit', '/s/abc/goal/edit?id=1', '/s/abc/contribute', '/s/abc/lesson']) expect(isBusyRoute(r)).toBe(true);
+    for (const r of ['/s/abc/entry/new?prompt=greet.hello', '/s/abc/entry/123', '/s/abc/today', '/s/abc/quiz', '/s/abc/goal/edit', '/s/abc/goal/edit?id=1', '/s/abc/contribute', '/s/abc/lesson', '/s/abc/import']) expect(isBusyRoute(r)).toBe(true);
     for (const r of ['/', '/s/abc', '/s/abc/library', '/s/abc/goal', '/s/abc/teach', '/settings', '/get']) expect(isBusyRoute(r)).toBe(false);
   });
 });

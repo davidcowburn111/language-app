@@ -1,7 +1,7 @@
 /** Add or edit an entry: write it, romanize it, record it, add notes. */
 import { useState } from 'preact/hooks';
 import { api } from '../../api';
-import type { Entry, EntryKind, EntryStatus } from '../../api/types';
+import type { Entry, EntryKind, EntryStatus, Role } from '../../api/types';
 import { CATEGORIES, PROMPT_BY_ID } from '../../content/prompts';
 import { today } from '../../domain/dates';
 import { can, canEditEntry, effectiveStatus } from '../../domain/permissions';
@@ -11,8 +11,9 @@ import { Recorder, type Clip } from '../components/Audio';
 import { activeGoal, teachQueue } from './model';
 import type { SectionProps } from './SpaceScreen';
 import { setHidden } from './wordBankActions';
+import { needsVoice } from '../../domain/importFile';
 
-export function EntryEditor({ data, setData, entryId, promptId }: SectionProps & { entryId: string | null; promptId: string | null }) {
+export function EntryEditor({ data, setData, entryId, promptId, voice = false }: SectionProps & { entryId: string | null; promptId: string | null; voice?: boolean }) {
   const uid = user.value?.id ?? null;
   const role = data.space.my_role;
   const existing = entryId ? (data.entries.find((e) => e.id === entryId) ?? null) : promptId ? (data.entries.find((e) => e.prompt_id === promptId && e.status === 'draft' && e.created_by === uid) ?? null) : null;
@@ -28,6 +29,17 @@ export function EntryEditor({ data, setData, entryId, promptId }: SectionProps &
   const [clip, setClip] = useState<Clip | null>(null);
   const [audioPath, setAudioPath] = useState<string | null>(existing?.audio_path ?? null);
   const { busy, error, run } = useAction();
+  // "Needs your voice": imported drafts, recorded one after another.
+  const voiceList = voice && existing ? needsVoice(data.entries, uid) : [];
+  const voiceNext = (entries: Entry[]) => {
+    const list = needsVoice(entries, uid);
+    const at = voiceList.findIndex((e) => e.id === existing?.id);
+    return list.find((e) => e.id !== existing?.id && voiceList.findIndex((v) => v.id === e.id) > at) ?? list.find((e) => e.id !== existing?.id) ?? null;
+  };
+  const goNextVoice = (entries: Entry[]) => {
+    const n = voiceNext(entries);
+    go(n ? `${base}/entry/${n.id}?voice=1` : `${base}/teach`, true);
+  };
 
   if (!can(role, 'addEntry') || (existing && !canEditEntry(role, uid, existing))) return <p class="muted">You can’t edit this.</p>;
 
@@ -55,7 +67,8 @@ export function EntryEditor({ data, setData, entryId, promptId }: SectionProps &
       setData(newData);
       const real = effectiveStatus(role, status);
       showToast(real === 'draft' ? 'Draft saved' : real === 'pending' ? 'Sent for review ✓' : 'Saved ✓');
-      if (next) {
+      if (next && voice) goNextVoice(entries);
+      else if (next) {
         const q = teachQueue(newData, activeGoal(newData.goals, uid), today(), uid).queue;
         const n = q.find((t) => t.promptId !== entry.prompt_id);
         go(n ? `${base}/entry/new?prompt=${encodeURIComponent(n.promptId)}` : `${base}/teach`, true);
@@ -71,7 +84,7 @@ export function EntryEditor({ data, setData, entryId, promptId }: SectionProps &
       go(`${base}/library`);
     });
 
-  const publishLabel = isOpen && !can(role, 'publish') ? 'Send for review' : 'Save';
+  const publishLabel = publishLabelFor(isOpen, role);
 
   // No word for this in the language: hide the prompt from the word bank and move on.
   const noEquivalent = () =>
@@ -85,7 +98,12 @@ export function EntryEditor({ data, setData, entryId, promptId }: SectionProps &
     });
 
   return (
-    <form class="stack" onSubmit={(e) => (e.preventDefault(), save('published', !existing))}>
+    <form class="stack" onSubmit={(e) => (e.preventDefault(), save('published', !existing || voiceList.length > 0))}>
+      {voiceList.length > 0 && (
+        <p class="callout-inline" data-testid="voice-banner">
+          🎙 Needs your voice: {voiceList.length} left. Record it, check the writing, then {publishLabelFor(isOpen, role).toLowerCase()} and go to the next.
+        </p>
+      )}
       {prompt && (
         <Card class="prompt-card">
           <span class="small muted">In {data.space.name}{data.space.variant ? ` (${data.space.variant})` : ''}, how do you say…</span>
@@ -139,12 +157,12 @@ export function EntryEditor({ data, setData, entryId, promptId }: SectionProps &
       </Card>
       <ErrorNote error={error} />
       <div class="actions-col">
-        {!existing && (
+        {(!existing || voiceList.length > 0) && (
           <button class="btn btn-primary" disabled={busy} type="submit" data-testid="save-next">
             {busy ? 'Saving…' : `${publishLabel} & next`}
           </button>
         )}
-        <button class={existing ? 'btn btn-primary' : 'btn'} type="button" disabled={busy} onClick={() => save('published', false)} data-testid="save-entry">
+        <button class={existing && !voiceList.length ? 'btn btn-primary' : 'btn'} type="button" disabled={busy} onClick={() => save('published', false)} data-testid="save-entry">
           {publishLabel}
         </button>
         <button class="btn btn-ghost" type="button" disabled={busy} onClick={() => save('draft', false)}>
@@ -165,6 +183,11 @@ export function EntryEditor({ data, setData, entryId, promptId }: SectionProps &
             Skip for now
           </button>
         )}
+        {voiceList.length > 0 && (
+          <button class="btn btn-ghost" type="button" onClick={() => goNextVoice(data.entries)} data-testid="voice-skip">
+            Skip for now
+          </button>
+        )}
         {existing && (
           <button class="btn btn-danger" type="button" disabled={busy} onClick={remove}>
             Delete
@@ -173,4 +196,8 @@ export function EntryEditor({ data, setData, entryId, promptId }: SectionProps &
       </div>
     </form>
   );
+}
+
+function publishLabelFor(isOpen: boolean, role: Role | null): string {
+  return isOpen && !can(role, 'publish') ? 'Send for review' : 'Save';
 }
