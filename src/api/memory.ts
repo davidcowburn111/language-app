@@ -6,7 +6,7 @@
  */
 import { can, creatorRole, effectiveStatus } from '../domain/permissions';
 import { generateCode } from '../domain/invite';
-import type { Api, AuthEvent, ContributeResult, Entry, EntryInput, Goal, GoalInput, Invite, InviteInfo, Member, Review, Role, Space, SpaceInput, SpaceSummary, StudySettings, User } from './types';
+import type { Api, AuthEvent, ContributeResult, Entry, EntryInput, Goal, GoalInput, Invite, InviteInfo, Member, Review, Role, Space, SpaceInput, SpacePatch, SpaceSummary, StudySettings, User } from './types';
 
 interface MemUser {
   id: string;
@@ -187,7 +187,7 @@ export class MemoryApi implements Api {
   async createSpace(input: SpaceInput) {
     await delay();
     const uid = this.me();
-    const s: Space = { id: uuid(), owner_id: uid, license: 'CC BY-SA 4.0', created_at: now(), ...input, name: input.name.trim() };
+    const s: Space = { id: uuid(), owner_id: uid, license: 'CC BY-SA 4.0', created_at: now(), prompt_level: 2, prompt_categories: [], skipped_prompts: [], ...input, name: input.name.trim() };
     if (!s.name) throw new Error('Give the language a name.');
     this.db.spaces.push(s);
     this.db.members.push({ language_id: s.id, user_id: uid, role: creatorRole(s.visibility), joined_at: now() });
@@ -195,7 +195,21 @@ export class MemoryApi implements Api {
     return clone(s);
   }
 
-  async updateSpace(id: string, patch: Partial<Pick<Space, 'name' | 'variant' | 'region' | 'explain_in' | 'description'>>) {
+  async skipPrompts(spaceId: string, promptIds: string[], skip: boolean) {
+    await delay();
+    if (!can(this.role(spaceId), 'review')) throw new Error('Only teachers and maintainers can change the word bank.');
+    const s = this.space(spaceId);
+    const now = new Set(s.skipped_prompts ?? []);
+    for (const id of promptIds) {
+      if (skip) now.add(id);
+      else now.delete(id);
+    }
+    s.skipped_prompts = [...now].sort();
+    this.save();
+    return [...s.skipped_prompts];
+  }
+
+  async updateSpace(id: string, patch: SpacePatch) {
     if (!can(this.role(id), 'review')) throw new Error('Only teachers and maintainers can change this.');
     Object.assign(this.space(id), patch);
     this.save();

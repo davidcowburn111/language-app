@@ -4,6 +4,8 @@ import { api } from '../../api';
 import type { Visibility } from '../../api/types';
 import { go, showToast } from '../../state';
 import { Card, ErrorNote, Field, Header, Page, useAction } from '../components/common';
+import { WordBankPicker } from '../components/WordBank';
+import { DEFAULT_WORD_BANK, type WordBankLevel } from '../../content/wordBank';
 
 export function CreateSpaceScreen() {
   const [visibility, setVisibility] = useState<Visibility>('private');
@@ -12,13 +14,24 @@ export function CreateSpaceScreen() {
   const [region, setRegion] = useState('');
   const [explainIn, setExplainIn] = useState('English');
   const [description, setDescription] = useState('');
+  const [bankLevel, setBankLevel] = useState<WordBankLevel>(DEFAULT_WORD_BANK.level);
+  const [bankCats, setBankCats] = useState<string[]>([]);
   const { busy, error, run } = useAction();
 
   const submit = (e: Event) => {
     e.preventDefault();
     void run(async () => {
       if (!name.trim()) throw new Error('Give the language a name.');
-      const s = await api.createSpace({ visibility, name: name.trim(), variant: variant.trim(), region: region.trim(), explain_in: explainIn.trim() || 'English', description: description.trim() });
+      const s = await api.createSpace({
+        visibility,
+        name: name.trim(),
+        variant: variant.trim(),
+        region: region.trim(),
+        explain_in: explainIn.trim() || 'English',
+        description: description.trim(),
+        prompt_level: bankLevel,
+        prompt_categories: bankLevel === 0 ? [] : bankCats,
+      });
       showToast(visibility === 'private' ? 'Circle created. Next: invite your student.' : 'Open project created ✓');
       go(`/s/${s.id}`);
     });
@@ -62,6 +75,21 @@ export function CreateSpaceScreen() {
                 <p class="small muted">Open projects are shared under the CC BY-SA 4.0 license: anyone may use and share the words and recordings, with credit, under the same terms.</p>
               </>
             )}
+          </Card>
+          <Card class="stack-sm">
+            <h2 class="card-title">Starting word bank</h2>
+            <p class="small muted">
+              The app suggests English words and phrases for {visibility === 'private' ? 'you' : 'contributors'} to say in {name.trim() || 'the language'}, a few at a time,
+              most useful first. Choose how many to start with. You can change this, pick categories, or hide words with no equivalent any time in Settings.
+            </p>
+            <WordBankPicker
+              level={bankLevel}
+              categories={bankCats}
+              onChange={(l, c) => {
+                setBankLevel(l);
+                setBankCats(c);
+              }}
+            />
           </Card>
           <ErrorNote error={error} />
           <button class="btn btn-primary" disabled={busy} data-testid="create-submit">

@@ -54,7 +54,9 @@ begin
     results := array_append(results, (format('%s|entry gets the author''s name|%s', s = 'Aaji', s))::text);
 
     perform set_config('request.jwt.claims', json_build_object('sub', D, 'role', 'authenticated')::text, true);
-    insert into public.languages (visibility, name, variant) values ('private', 'Konkani', 'Goan') returning id into ld;
+    insert into public.languages (visibility, name, variant, prompt_level, prompt_categories) values ('private', 'Konkani', 'Goan', 0, '{}') returning id into ld;
+    select prompt_level::text into s from public.languages where id = ld;
+    results := array_append(results, (format('%s|a language can start with an empty word bank|%s', s = '0', s))::text);
 
     -- student joins with the code
     perform set_config('request.jwt.claims', json_build_object('sub', B, 'role', 'authenticated')::text, true);
@@ -291,6 +293,45 @@ begin
     perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
     select count(*) into n from storage.objects where bucket_id = 'audio' and name = lo || '/' || o4 || '/r.webm';
     results := array_append(results, (format('%s|pending recordings are not public|', n = 0))::text);
+
+    -- ---------- hidden prompts (word bank) ----------
+    perform set_config('role', 'authenticated', true);
+    perform set_config('request.jwt.claims', json_build_object('sub', A, 'role', 'authenticated')::text, true);
+    s := array_to_string(public.skip_prompts(la, array['greet.hello', 'food.rice', 'greet.hello'], true), ',');
+    results := array_append(results, (format('%s|teacher hides prompts with no equivalent|%s', s = 'food.rice,greet.hello', s))::text);
+    s := array_to_string(public.skip_prompts(la, array['greet.hello'], false), ',');
+    results := array_append(results, (format('%s|teacher restores a hidden prompt|%s', s = 'food.rice', s))::text);
+    failed := false;
+    begin
+      perform public.skip_prompts(la, array['Robert''); drop table x;--'], true);
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|only prompt ids can be stored|', failed))::text);
+    perform set_config('request.jwt.claims', json_build_object('sub', B, 'role', 'authenticated')::text, true);
+    s := coalesce(array_to_string(public.skip_prompts(la, array['greet.bye'], true), ','), 'null');
+    results := array_append(results, (format('%s|student cannot change the word bank|%s', s = 'null', s))::text);
+    update public.languages set skipped_prompts = '{}' where id = la;
+    select array_to_string(l.skipped_prompts, ',') into s from public.languages l where l.id = la;
+    results := array_append(results, (format('%s|student sees the hidden prompts, unchanged|%s', s = 'food.rice', s))::text);
+    update public.languages set prompt_level = 0 where id = la;
+    select prompt_level::text into s from public.languages where id = la;
+    results := array_append(results, (format('%s|student cannot clear the word bank|%s', s = '2', s))::text);
+    perform set_config('request.jwt.claims', json_build_object('sub', A, 'role', 'authenticated')::text, true);
+    update public.languages set prompt_level = 4, prompt_categories = array['food', 'greet'] where id = la;
+    select prompt_level || ':' || array_to_string(prompt_categories, ',') into s from public.languages where id = la;
+    results := array_append(results, (format('%s|teacher changes the word bank size and categories|%s', s = '4:food,greet', s))::text);
+    failed := false;
+    begin
+      update public.languages set prompt_level = 9 where id = la;
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|word bank size must be a known level|', failed))::text);
+    perform set_config('request.jwt.claims', json_build_object('sub', K, 'role', 'authenticated')::text, true);
+    s := coalesce(array_to_string(public.skip_prompts(lo, array['greet.bye'], true), ','), 'null');
+    results := array_append(results, (format('%s|open-project contributor cannot hide prompts|%s', s = 'null', s))::text);
+    perform set_config('request.jwt.claims', json_build_object('sub', M, 'role', 'authenticated')::text, true);
+    s := coalesce(array_to_string(public.skip_prompts(lo, array['greet.bye'], true), ','), 'null');
+    results := array_append(results, (format('%s|maintainer hides prompts in the open project|%s', s = 'greet.bye', s))::text);
 
     -- ---------- leaving ----------
     perform set_config('role', 'authenticated', true);

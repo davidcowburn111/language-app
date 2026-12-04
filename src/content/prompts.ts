@@ -5,6 +5,7 @@
  * prompts freely, and fix wording without changing the id.
  */
 import type { EntryKind } from '../api/types';
+import { EXTENDED_ROWS } from './promptsExtended';
 
 export interface Category {
   id: string;
@@ -12,12 +13,17 @@ export interface Category {
   icon: string;
 }
 
+export type PromptLevel = 1 | 2 | 3 | 4 | 5;
+
 export interface Prompt {
   id: string;
   category: string;
   kind: EntryKind;
-  /** 1 = first things to learn, 3 = later */
-  level: 1 | 2 | 3;
+  /**
+   * 1 = first things to learn … 3 = the rest of everyday talk (the original library); 4 = extended
+   * vocabulary (to about a thousand); 5 = comprehensive (thousands). See content/wordBank.ts.
+   */
+  level: PromptLevel;
   text: string;
   /** Context for the teacher: who it's said to, how formal, what it's for. */
   hint?: string;
@@ -41,11 +47,21 @@ export const CATEGORIES: Category[] = [
   { id: 'questions', title: 'Questions', icon: '❓' },
   { id: 'verbs', title: 'Everyday actions', icon: '🏃' },
   { id: 'talk', title: 'Everyday conversation', icon: '💬' },
+  { id: 'grammar', title: 'Little words', icon: '🔤' },
   { id: 'culture', title: 'Festivals & respect', icon: '🪔' },
+  { id: 'faith', title: 'Faith & worship', icon: '🙏' },
+  { id: 'animals', title: 'Animals', icon: '🐾' },
+  { id: 'plants', title: 'Plants & farming', icon: '🌾' },
+  { id: 'clothes', title: 'Clothes & jewellery', icon: '👗' },
+  { id: 'work', title: 'Work & jobs', icon: '🧰' },
+  { id: 'school', title: 'School & learning', icon: '📚' },
+  { id: 'play', title: 'Games, music & arts', icon: '🎵' },
+  { id: 'community', title: 'Community & village', icon: '🏘️' },
+  { id: 'tech', title: 'Phones & technology', icon: '📱' },
   { id: 'other', title: 'Other', icon: '📝' },
 ];
 
-type Row = [id: string, kind: EntryKind, level: 1 | 2 | 3, text: string, hint?: string];
+export type Row = [id: string, kind: EntryKind, level: PromptLevel, text: string, hint?: string];
 
 const W = 'word' as const;
 const P = 'phrase' as const;
@@ -443,7 +459,11 @@ const ROWS: Record<string, Row[]> = {
   ],
 };
 
-export const PROMPTS: Prompt[] = Object.entries(ROWS).flatMap(([category, rows]) =>
+// The bigger word banks (levels 4–5, plus core "little words") live in their own file.
+const ALL_ROWS: Record<string, Row[]> = { ...ROWS };
+for (const [category, rows] of Object.entries(EXTENDED_ROWS)) ALL_ROWS[category] = [...(ALL_ROWS[category] ?? []), ...rows];
+
+export const PROMPTS: Prompt[] = Object.entries(ALL_ROWS).flatMap(([category, rows]) =>
   rows.map(([id, kind, level, text, hint]) => ({ id, category, kind, level, text, ...(hint ? { hint } : {}) })),
 );
 

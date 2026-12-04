@@ -5,10 +5,12 @@ import { relativeDay, today } from '../../domain/dates';
 import { can } from '../../domain/permissions';
 import { user } from '../../state';
 import { Badge, Card, Progress } from '../components/common';
-import { activeGoal, teachQueue } from './model';
+import { WORD_BANK_SIZES } from '../../content/wordBank';
+import { activeGoal, teachQueue, wordBank } from './model';
 import type { SectionProps } from './SpaceScreen';
+import { setHidden } from './wordBankActions';
 
-export function TeachScreen({ data }: SectionProps) {
+export function TeachScreen({ data, setData }: SectionProps) {
   const uid = user.value?.id ?? null;
   const day = today();
   const goal = activeGoal(data.goals, uid);
@@ -18,6 +20,17 @@ export function TeachScreen({ data }: SectionProps) {
   const isOpen = data.space.visibility === 'open';
   const shown = cat === 'next' ? queue.slice(0, 30) : queue.filter((t) => PROMPT_BY_ID.get(t.promptId)?.category === cat);
   const next = queue[0];
+  const manager = can(data.space.my_role, 'review');
+  const bank = wordBank(data);
+  const hide = async (promptId: string) => {
+    const d = await setHidden(data, [promptId], true);
+    if (d) setData(d);
+  };
+  const remaining = new Map<string, number>();
+  for (const t of queue) {
+    const c = PROMPT_BY_ID.get(t.promptId)?.category ?? 'other';
+    remaining.set(c, (remaining.get(c) ?? 0) + 1);
+  }
 
   return (
     <div class="stack">
@@ -30,7 +43,25 @@ export function TeachScreen({ data }: SectionProps) {
             ＋ Your own word
           </a>
         </div>
-        <Progress value={(answered / total) * 100} />
+        {total > 0 && <Progress value={(answered / total) * 100} />}
+        <p class="small muted">
+          Word bank: {WORD_BANK_SIZES[bank.level]!.title.toLowerCase()}
+          {bank.categories.length > 0 && `, ${bank.categories.length} categories`}
+          {bank.skipped.length > 0 && `, ${bank.skipped.length} hidden`}
+          {manager && (
+            <>
+              {' · '}
+              <a href={`${base}/settings`} data-testid="change-bank">
+                change
+              </a>
+            </>
+          )}
+        </p>
+        {total === 0 && queue.length === 0 && (
+          <p class="muted" data-testid="bank-empty">
+            No built-in prompts: {manager ? 'add your own words, or choose a word bank in Settings.' : 'add your own words.'}
+          </p>
+        )}
         {isOpen && !can(data.space.my_role, 'publish') && <p class="small muted">Your additions are checked by a maintainer before everyone can see them.</p>}
       </Card>
 
@@ -42,6 +73,11 @@ export function TeachScreen({ data }: SectionProps) {
           <a class="btn btn-primary btn-block" href={`${base}/entry/new?prompt=${encodeURIComponent(next.promptId)}`} data-testid="record-next">
             {next.draft ? 'Finish this one' : 'Say it in your language'}
           </a>
+          {manager && !next.draft && (
+            <button class="btn btn-ghost btn-block" onClick={() => void hide(next.promptId)} data-testid="no-equivalent">
+              No equivalent in {data.space.name}: skip it
+            </button>
+          )}
         </Card>
       )}
 
@@ -49,9 +85,9 @@ export function TeachScreen({ data }: SectionProps) {
         <button class={cat === 'next' ? 'chip on' : 'chip'} onClick={() => setCat('next')}>
           Up next
         </button>
-        {CATEGORIES.filter((c) => c.id !== 'other').map((c) => (
+        {CATEGORIES.filter((c) => remaining.has(c.id) || cat === c.id).map((c) => (
           <button key={c.id} class={cat === c.id ? 'chip on' : 'chip'} onClick={() => setCat(c.id)}>
-            {c.icon} {c.title}
+            {c.icon} {c.title} <span class="muted">{remaining.get(c.id) ?? 0}</span>
           </button>
         ))}
       </div>
@@ -60,16 +96,23 @@ export function TeachScreen({ data }: SectionProps) {
         {shown.map((t) => {
           const p = PROMPT_BY_ID.get(t.promptId)!;
           return (
-            <a key={t.promptId} class="prompt-row" href={`${base}/entry/new?prompt=${encodeURIComponent(t.promptId)}`} data-testid="prompt-row">
-              <div>
-                <div>{p.text}</div>
-                <div class="small muted">
-                  {categoryTitle(p.category)} · {p.kind}
-                  {t.neededBy && <span class={t.neededBy <= day ? 'warn-text' : ''}> · needed {t.neededBy <= day ? 'now' : relativeDay(t.neededBy)}</span>}
+            <div key={t.promptId} class="prompt-row-wrap">
+              <a class="prompt-row" href={`${base}/entry/new?prompt=${encodeURIComponent(t.promptId)}`} data-testid="prompt-row">
+                <div>
+                  <div>{p.text}</div>
+                  <div class="small muted">
+                    {categoryTitle(p.category)} · {p.kind}
+                    {t.neededBy && <span class={t.neededBy <= day ? 'warn-text' : ''}> · needed {t.neededBy <= day ? 'now' : relativeDay(t.neededBy)}</span>}
+                  </div>
                 </div>
-              </div>
-              {t.draft ? <Badge>draft</Badge> : t.inGoal ? <Badge tone="accent">goal</Badge> : null}
-            </a>
+                {t.draft ? <Badge>draft</Badge> : t.inGoal ? <Badge tone="accent">goal</Badge> : null}
+              </a>
+              {manager && !t.draft && (
+                <button class="hide-btn" onClick={() => void hide(t.promptId)} aria-label={`No equivalent: hide “${p.text}”`} title="No equivalent: hide" data-testid="hide-prompt">
+                  Hide
+                </button>
+              )}
+            </div>
           );
         })}
       </Card>

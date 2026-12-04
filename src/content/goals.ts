@@ -3,7 +3,7 @@
  * teaching order. A goal stores its resolved list when it's created, so later library changes never
  * shift an existing goal. Template ids are stable (tests check them).
  */
-import { PROMPTS, teachingOrder, type Prompt } from './prompts';
+import { PROMPTS, teachingOrder, type Prompt, type PromptLevel } from './prompts';
 
 export interface GoalTemplate {
   id: string;
@@ -93,6 +93,6 @@ export function templateItems(t: GoalTemplate): string[] {
 }
 
 /** Goal items chosen by category (custom goals), in teaching order. */
-export function categoryItems(categories: string[], maxLevel: 1 | 2 | 3): string[] {
+export function categoryItems(categories: string[], maxLevel: PromptLevel): string[] {
   return teachingOrder(PROMPTS.filter((p) => categories.includes(p.category) && p.level <= maxLevel)).map((p) => p.id);
 }

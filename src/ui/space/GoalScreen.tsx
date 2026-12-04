@@ -3,7 +3,7 @@ import { useState } from 'preact/hooks';
 import { api } from '../../api';
 import type { Goal, StudySettings } from '../../api/types';
 import { GOAL_TEMPLATES, TEMPLATE_BY_ID, categoryItems, templateItems } from '../../content/goals';
-import { CATEGORIES } from '../../content/prompts';
+import { CATEGORIES, type PromptLevel } from '../../content/prompts';
 import { addDays, daysBetween, formatDate, isValidISODate, relativeDay, today } from '../../domain/dates';
 import { can } from '../../domain/permissions';
 import { STATUS_LABEL, maxNewPerDay, type ItemState, type Plan } from '../../domain/plan';
@@ -11,7 +11,7 @@ import { LEARN_LEAD_DAYS } from '../../domain/srs';
 import { go, showToast, user, errorText } from '../../state';
 import { Badge, Card, Empty, ErrorNote, Field, useAction } from '../components/common';
 import { GoalSummary } from './SpaceHome';
-import { activeGoal, keyLabel, planFor, settingsFor, studentPlans, type SpaceData } from './model';
+import { activeGoal, keyLabel, planFor, settingsFor, studentPlans, wordBank, type SpaceData } from './model';
 import type { SectionProps } from './SpaceScreen';
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -268,7 +268,8 @@ export function GoalEditor({ data, setData, goalId, personal }: SectionProps & {
   const initialSource = existing ? (existing.template_id ?? 'custom') : 'family-chat';
   const [source, setSource] = useState<string>(initialSource);
   const [cats, setCats] = useState<string[]>(['greet', 'people']);
-  const [level, setLevel] = useState<1 | 2 | 3>(1);
+  const [level, setLevel] = useState<PromptLevel>(1);
+  const hidden = new Set(wordBank(data).skipped);
   const [itemsChanged, setItemsChanged] = useState(!existing);
   const [title, setTitle] = useState(existing?.title ?? TEMPLATE_BY_ID.get('family-chat')!.title);
   const [why, setWhy] = useState(existing?.why ?? '');
@@ -290,7 +291,9 @@ export function GoalEditor({ data, setData, goalId, personal }: SectionProps & {
 
   const ownEntries = (categories: string[]) =>
     data.entries.filter((e) => !e.prompt_id && e.status === 'published' && categories.includes(e.category)).map((e) => `entry:${e.id}`);
-  const items = !itemsChanged && existing ? existing.items : source === 'custom' ? [...categoryItems(cats, level), ...ownEntries(cats)] : templateItems(TEMPLATE_BY_ID.get(source)!);
+  // Prompts hidden from the word bank (no equivalent in the language) never go into a new goal.
+  const visible = (ids: string[]) => ids.filter((k) => !hidden.has(k));
+  const items = !itemsChanged && existing ? existing.items : source === 'custom' ? [...visible(categoryItems(cats, level)), ...ownEntries(cats)] : visible(templateItems(TEMPLATE_BY_ID.get(source)!));
   const days = Math.max(1, daysBetween(day, target));
   const perDay = Math.ceil(items.length / Math.max(1, days - LEARN_LEAD_DAYS));
 
@@ -331,7 +334,7 @@ export function GoalEditor({ data, setData, goalId, personal }: SectionProps & {
               <strong>{t.title}</strong>
               <span class="small">{t.description}</span>
               <span class="small muted">
-                {templateItems(t).length} items · about {t.weeks} weeks
+                {visible(templateItems(t)).length} items · about {t.weeks} weeks
               </span>
             </button>
           ))}
@@ -351,10 +354,11 @@ export function GoalEditor({ data, setData, goalId, personal }: SectionProps & {
               ))}
             </div>
             <Field label="How far">
-              <select value={level} onChange={(e) => setLevel(Number(e.currentTarget.value) as 1 | 2 | 3)}>
+              <select value={level} onChange={(e) => setLevel(Number(e.currentTarget.value) as PromptLevel)}>
                 <option value={1}>The basics</option>
-                <option value={2}>Everyday use</option>
-                <option value={3}>Everything</option>
+                <option value={3}>Everyday conversation</option>
+                <option value={4}>Extended</option>
+                <option value={5}>Everything (can be hundreds)</option>
               </select>
             </Field>
           </div>

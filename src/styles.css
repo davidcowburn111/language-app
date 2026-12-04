@@ -1105,3 +1105,70 @@ details > summary {
   flex: 1;
   min-width: 0;
 }
+
+/* ---------- word bank */
+.bank-sizes {
+  display: grid;
+  gap: 8px;
+}
+.bank-size {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  border: 2px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+.bank-size.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.bank-size-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+}
+.bank-size-count {
+  font-size: 0.875rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.bank-cats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 4px 16px;
+}
+.bank-cat {
+  align-items: center;
+  padding: 4px 0;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.prompt-row-wrap {
+  display: flex;
+  align-items: center;
+}
+.prompt-row-wrap .prompt-row {
+  flex: 1;
+  min-width: 0;
+}
+.hide-btn {
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 0.8rem;
+  padding: 8px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.hide-btn:hover {
+  color: var(--bad);
+}

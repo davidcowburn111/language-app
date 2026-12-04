@@ -35,7 +35,13 @@ export interface Space {
   description: string;
   license: string;
   created_at: string;
+  /** The word bank (content/wordBank.ts). Only loaded with a single space, not in lists. */
+  prompt_level?: number;
+  prompt_categories?: string[];
+  skipped_prompts?: string[];
 }
+
+export type SpacePatch = Partial<Pick<Space, 'name' | 'variant' | 'region' | 'explain_in' | 'description' | 'prompt_level' | 'prompt_categories'>>;
 
 export interface SpaceSummary extends Space {
   my_role: Role | null;
@@ -50,6 +56,8 @@ export interface SpaceInput {
   region: string;
   explain_in: string;
   description: string;
+  prompt_level?: number;
+  prompt_categories?: string[];
 }
 
 export interface Member {
@@ -194,7 +202,9 @@ export interface Api {
   exploreOpen(query: string): Promise<SpaceSummary[]>;
   getSpace(id: string): Promise<SpaceSummary | null>;
   createSpace(input: SpaceInput): Promise<Space>;
-  updateSpace(id: string, patch: Partial<Pick<Space, 'name' | 'variant' | 'region' | 'explain_in' | 'description'>>): Promise<void>;
+  updateSpace(id: string, patch: SpacePatch): Promise<void>;
+  /** Hide (skip = true) or restore prompts in a space's word bank. Returns the new hidden list. */
+  skipPrompts(spaceId: string, promptIds: string[], skip: boolean): Promise<string[]>;
   deleteSpace(id: string): Promise<void>;
   joinOpen(id: string): Promise<void>;
   leaveSpace(id: string): Promise<void>;

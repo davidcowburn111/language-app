@@ -4,6 +4,7 @@ import { PROMPTS, PROMPT_BY_ID, teachingOrder } from '../../content/prompts';
 import { addDays } from '../../domain/dates';
 import { can } from '../../domain/permissions';
 import { buildPlan, DEFAULT_SETTINGS, recordNext, type Plan, type RecordNextItem } from '../../domain/plan';
+import { bankPrompts, wordBankOf, type WordBank } from '../../content/wordBank';
 
 export interface SpaceData {
   space: SpaceSummary;
@@ -44,10 +45,20 @@ export function libraryGoal(entries: Entry[], today: string): Pick<Goal, 'items'
   return { items: [...ordered, ...own], target_date: addDays(today, 365) };
 }
 
+export const wordBank = (data: SpaceData): WordBank => wordBankOf(data.space);
+
+/** A goal minus prompts hidden from the word bank since it was set (unless they were answered anyway). */
+function withoutHidden<G extends Pick<Goal, 'items' | 'target_date'>>(goal: G, data: SpaceData): G {
+  const skipped = new Set(wordBank(data).skipped);
+  if (!skipped.size) return goal;
+  const answered = new Set(data.entries.filter((e) => e.status === 'published').map((e) => e.prompt_id));
+  return { ...goal, items: goal.items.filter((k) => !skipped.has(k) || answered.has(k)) };
+}
+
 export function planFor(data: SpaceData, userId: string, today: string): { plan: Plan; goal: Goal | null } {
   const goal = activeGoal(data.goals, userId);
   const plan = buildPlan({
-    goal: goal ?? libraryGoal(data.entries, today),
+    goal: goal ? withoutHidden(goal, data) : libraryGoal(data.entries, today),
     entries: data.entries.filter((e) => e.status === 'published'),
     reviews: data.reviews.filter((r) => r.user_id === userId),
     settings: settingsFor(data.settings, userId, data.space.id),
@@ -69,7 +80,7 @@ export function studentPlans(data: SpaceData, goal: Goal, today: string): Studen
     .map((member) => ({
       member,
       plan: buildPlan({
-        goal,
+        goal: withoutHidden(goal, data),
         entries: published,
         reviews: data.reviews.filter((r) => r.user_id === member.user_id),
         settings: settingsFor(data.settings, member.user_id, data.space.id),
@@ -92,6 +103,8 @@ export interface TeachItem {
  * rest of the library. Prompts that already have a published (or pending) entry are skipped.
  */
 export function teachQueue(data: SpaceData, goal: Goal | null, today: string, userId: string | null): { queue: TeachItem[]; answered: number; total: number } {
+  const bank = wordBank(data);
+  const skipped = new Set(bank.skipped);
   const byPrompt = new Map<string, Entry[]>();
   for (const e of data.entries) if (e.prompt_id) byPrompt.set(e.prompt_id, [...(byPrompt.get(e.prompt_id) ?? []), e]);
   const done = (pid: string) => (byPrompt.get(pid) ?? []).some((e) => e.status === 'published' || (e.status === 'pending' && e.created_by === userId));
@@ -100,7 +113,7 @@ export function teachQueue(data: SpaceData, goal: Goal | null, today: string, us
   const queue: TeachItem[] = [];
   const seen = new Set<string>();
   const push = (pid: string, neededBy: string | null, inGoal: boolean) => {
-    if (seen.has(pid) || !PROMPT_BY_ID.has(pid) || done(pid)) return;
+    if (seen.has(pid) || !PROMPT_BY_ID.has(pid) || skipped.has(pid) || done(pid)) return;
     seen.add(pid);
     queue.push({ promptId: pid, neededBy, inGoal, draft: draftOf(pid) });
   };
@@ -110,14 +123,16 @@ export function teachQueue(data: SpaceData, goal: Goal | null, today: string, us
     const forNew =
       plans.length > 0
         ? plans
-        : [buildPlan({ goal, entries: data.entries.filter((e) => e.status === 'published'), reviews: [], settings: DEFAULT_SETTINGS, today })];
+        : [buildPlan({ goal: withoutHidden(goal, data), entries: data.entries.filter((e) => e.status === 'published'), reviews: [], settings: DEFAULT_SETTINGS, today })];
     const next: RecordNextItem[] = recordNext(goal, forNew);
     for (const r of next) push(r.key, r.neededBy, true);
     for (const k of goal.items) if (!k.startsWith('entry:')) push(k, null, true);
   }
-  for (const p of teachingOrder(PROMPTS)) push(p.id, null, false);
-  const answered = PROMPTS.filter((p) => done(p.id)).length;
-  return { queue, answered, total: PROMPTS.length };
+  // Then the rest of the word bank the space chose.
+  const inBank = bankPrompts(bank);
+  for (const p of teachingOrder(inBank)) push(p.id, null, false);
+  const answered = inBank.filter((p) => done(p.id)).length;
+  return { queue, answered, total: inBank.length };
 }
 
 export function roleOf(data: SpaceData | null): Role | null {

@@ -7,7 +7,106 @@ import { can } from '../../domain/permissions';
 import { downloadFile } from '../../platform';
 import { go, showToast, user, errorText } from '../../state';
 import { Card, ErrorNote, Field, useAction } from '../components/common';
+import { WordBankPicker } from '../components/WordBank';
+import { PROMPT_BY_ID } from '../../content/prompts';
+import { WORD_BANK_SIZES, countFor, roughCount, type WordBankLevel } from '../../content/wordBank';
+import { teachQueue, activeGoal, wordBank, type SpaceData } from './model';
+import { setHidden } from './wordBankActions';
 import type { SectionProps } from './SpaceScreen';
+
+/** Teachers and maintainers: how many built-in prompts to work through, and which are hidden. */
+function WordBankCard({ data, setData }: { data: SpaceData; setData: (d: SpaceData) => void }) {
+  const s = data.space;
+  const bank = wordBank(data);
+  const [level, setLevel] = useState<WordBankLevel>(bank.level);
+  const [cats, setCats] = useState<string[]>(bank.categories);
+  const [showHidden, setShowHidden] = useState(false);
+  const { busy, error, run } = useAction();
+  const { answered, total } = teachQueue(data, activeGoal(data.goals, user.value?.id ?? null), today(), user.value?.id ?? null);
+  const changed = level !== bank.level || cats.join() !== bank.categories.join();
+
+  const apply = (l: WordBankLevel, c: string[], message: string) =>
+    run(async () => {
+      const patch = { prompt_level: l, prompt_categories: l === 0 ? [] : c };
+      await api.updateSpace(s.id, patch);
+      setData({ ...data, space: { ...s, ...patch } });
+      setLevel(l);
+      setCats(patch.prompt_categories);
+      showToast(message);
+    });
+  const restore = async (ids: string[]) => {
+    const d = await setHidden(data, ids, false);
+    if (d) setData(d);
+  };
+
+  return (
+    <Card class="stack-sm" data-testid="word-bank-card">
+      <h2 class="card-title">Word bank</h2>
+      <p class="small muted">
+        The built-in English prompts the app asks {s.visibility === 'private' ? 'you' : 'contributors'} to say in {s.name}.{' '}
+        {total > 0 ? `${answered} of ${total} answered so far. ` : ''}Words you’ve already recorded always stay in the library, whatever you choose here.
+      </p>
+      <WordBankPicker
+        level={level}
+        categories={cats}
+        onChange={(l, c) => {
+          setLevel(l);
+          setCats(c);
+        }}
+      />
+      <ErrorNote error={error} />
+      <div class="row">
+        <button
+          class="btn btn-primary"
+          disabled={busy || !changed}
+          onClick={() => void apply(level, cats, `Word bank: ${WORD_BANK_SIZES[level]!.title.toLowerCase()} (${level === 0 ? 'no prompts' : roughCount(countFor(level, cats))}) ✓`)}
+          data-testid="bank-save"
+        >
+          Save word bank
+        </button>
+        {bank.level > 0 && (
+          <button
+            class="btn btn-ghost"
+            disabled={busy}
+            onClick={() => {
+              if (confirm(`Clear the word bank? The app will stop suggesting built-in words. Everything already recorded stays, and you can pick a word bank again any time.`))
+                void apply(0, [], 'Word bank cleared. Add your own words any time.');
+            }}
+            data-testid="bank-clear"
+          >
+            Clear the word bank
+          </button>
+        )}
+      </div>
+      {bank.skipped.length > 0 && (
+        <div class="stack-sm">
+          <button type="button" class="link" onClick={() => setShowHidden(!showHidden)} aria-expanded={showHidden} data-testid="hidden-toggle">
+            {showHidden ? 'Hide the list' : `Hidden: no equivalent (${bank.skipped.length}) ▸`}
+          </button>
+          {showHidden && (
+            <>
+              <ul class="list lesson-recap">
+                {bank.skipped.map((id) => (
+                  <li key={id} class="row-between lesson-recap-row">
+                    <span>{PROMPT_BY_ID.get(id)?.text ?? id}</span>
+                    <button class="btn btn-small" onClick={() => void restore([id])} data-testid="restore-prompt">
+                      Bring back
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {bank.skipped.length > 1 && (
+                <button class="btn btn-small" onClick={() => void restore(bank.skipped)}>
+                  Bring them all back
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
 
 function csvCell(v: string): string {
   return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
@@ -70,6 +169,8 @@ export function SpaceSettingsScreen({ data, setData }: SectionProps) {
           {s.description && <p>{s.description}</p>}
         </Card>
       )}
+
+      {manage && <WordBankCard data={data} setData={setData} />}
 
       {can(s.my_role, 'contributeOut') && (
         <Card>

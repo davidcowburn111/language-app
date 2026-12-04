@@ -2,7 +2,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { SUPABASE_KEY, SUPABASE_URL } from '../config/backend';
 import { isNative } from '../platform';
-import type { Api, AuthEvent, ContributeResult, Entry, EntryInput, Goal, GoalInput, Invite, InviteInfo, Member, Review, Role, Space, SpaceInput, SpaceSummary, StudySettings, User } from './types';
+import type { Api, AuthEvent, ContributeResult, Entry, EntryInput, Goal, GoalInput, Invite, InviteInfo, Member, Review, Role, Space, SpaceInput, SpacePatch, SpaceSummary, StudySettings, User } from './types';
 
 let clientP: Promise<SupabaseClient> | null = null;
 function client(): Promise<SupabaseClient> {
@@ -164,8 +164,12 @@ export class SupabaseApi implements Api {
 
   async getSpace(id: string) {
     const sb = await client();
-    const rows = check(await sb.rpc('get_space', { space_id: id })) as Record<string, unknown>[];
-    return rows[0] ? toSummary(rows[0]) : null;
+    const [summary, bank] = await Promise.all([
+      sb.rpc('get_space', { space_id: id }),
+      sb.from('languages').select('prompt_level, prompt_categories, skipped_prompts').eq('id', id).maybeSingle(),
+    ]);
+    const rows = check(summary) as Record<string, unknown>[];
+    return rows[0] ? { ...toSummary(rows[0]), ...((check(bank) as Partial<Space> | null) ?? {}) } : null;
   }
 
   async createSpace(input: SpaceInput): Promise<Space> {
@@ -173,9 +177,17 @@ export class SupabaseApi implements Api {
     return check(await sb.from('languages').insert(input).select().single()) as Space;
   }
 
-  async updateSpace(id: string, patch: Partial<Pick<Space, 'name' | 'variant' | 'region' | 'explain_in' | 'description'>>) {
+  async updateSpace(id: string, patch: SpacePatch) {
     const sb = await client();
-    check(await sb.from('languages').update(patch).eq('id', id));
+    const rows = check(await sb.from('languages').update(patch).eq('id', id).select('id')) as unknown[];
+    if (!rows.length) throw new Error('Only teachers and maintainers can change this.');
+  }
+
+  async skipPrompts(spaceId: string, promptIds: string[], skip: boolean) {
+    const sb = await client();
+    const list = check(await sb.rpc('skip_prompts', { space_id: spaceId, prompt_ids: promptIds, skip })) as string[] | null;
+    if (!list) throw new Error('Only teachers and maintainers can change the word bank.');
+    return list;
   }
 
   async deleteSpace(id: string) {

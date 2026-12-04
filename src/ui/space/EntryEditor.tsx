@@ -10,6 +10,7 @@ import { Card, ErrorNote, Field, useAction } from '../components/common';
 import { Recorder, type Clip } from '../components/Audio';
 import { activeGoal, teachQueue } from './model';
 import type { SectionProps } from './SpaceScreen';
+import { setHidden } from './wordBankActions';
 
 export function EntryEditor({ data, setData, entryId, promptId }: SectionProps & { entryId: string | null; promptId: string | null }) {
   const uid = user.value?.id ?? null;
@@ -72,6 +73,17 @@ export function EntryEditor({ data, setData, entryId, promptId }: SectionProps &
 
   const publishLabel = isOpen && !can(role, 'publish') ? 'Send for review' : 'Save';
 
+  // No word for this in the language: hide the prompt from the word bank and move on.
+  const noEquivalent = () =>
+    void run(async () => {
+      if (!prompt) return;
+      const d = await setHidden(data, [prompt.id], true);
+      if (!d) return;
+      setData(d);
+      const n = teachQueue(d, activeGoal(d.goals, uid), today(), uid).queue.find((t) => t.promptId !== prompt.id);
+      go(n ? `${base}/entry/new?prompt=${encodeURIComponent(n.promptId)}` : `${base}/teach`, true);
+    });
+
   return (
     <form class="stack" onSubmit={(e) => (e.preventDefault(), save('published', !existing))}>
       {prompt && (
@@ -81,6 +93,11 @@ export function EntryEditor({ data, setData, entryId, promptId }: SectionProps &
             {prompt.text}
           </p>
           {prompt.hint && <p class="small muted">{prompt.hint}</p>}
+          {!existing && can(role, 'review') && (
+            <button type="button" class="btn btn-ghost btn-small" onClick={noEquivalent} disabled={busy} data-testid="entry-no-equivalent">
+              No equivalent in {data.space.name}: skip it
+            </button>
+          )}
         </Card>
       )}
       <Card class="stack">

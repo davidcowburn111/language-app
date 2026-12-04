@@ -79,12 +79,14 @@ async function signOut(page) {
   await page.getByRole('tab', { name: 'Create account' }).waitFor();
 }
 
-async function createSpace(page, kind, name, variant) {
+async function createSpace(page, kind, name, variant, bankSize = null, beforeSubmit = null) {
   await open(page, '/');
   await tid(page, 'create-space').click();
   await tid(page, `kind-${kind}`).click();
   await page.fill('input[name=name]', name);
   await page.fill('input[name=variant]', variant);
+  if (bankSize !== null) await tid(page, `bank-size-${bankSize}`).click();
+  if (beforeSubmit) await beforeSubmit();
   await tid(page, 'create-submit').click();
   await page.waitForURL(/#\/s\/[0-9a-f-]+$/);
   return page.url().split('#/s/')[1];
@@ -164,6 +166,26 @@ async function record(page, ms = 1200) {
     ok((await countOf(page, '[data-testid=entry-row]', 3)) === 3, 'three entries in the circle’s library');
     ok((await countOf(page, '.entry-row .play-btn', 2)) === 2, 'two of them have recordings');
 
+    console.log('\nWord bank: hide a prompt with no equivalent, bring it back, change the size');
+    await tid(page, 'tab-teach').click();
+    const before = (await page.locator('.next-prompt .prompt-text').innerText()).trim();
+    await tid(page, 'no-equivalent').click();
+    await page.waitForFunction((t) => document.querySelector('.next-prompt .prompt-text')?.textContent?.trim() !== t, before);
+    ok(true, `“No equivalent” skips a prompt (${before})`);
+    const rows = await page.locator('[data-testid=prompt-row] > div > div:first-child').allInnerTexts();
+    ok(rows.length > 0 && rows.every((t) => t.trim() !== before), 'the hidden prompt leaves the queue');
+    await open(page, `/s/${circle}/settings`);
+    await tid(page, 'hidden-toggle').click();
+    await tid(page, 'restore-prompt').click();
+    ok(await visible(page.getByText('back in the word bank')), 'hidden prompts can be brought back');
+    await tid(page, 'bank-size-4').click();
+    await tid(page, 'bank-save').click();
+    ok(await visible(page.getByText('Word bank: comprehensive')), 'teacher switches to the comprehensive word bank');
+    await shot(page, '04a-word-bank-settings');
+    await tid(page, 'bank-size-2').click();
+    await tid(page, 'bank-save').click();
+    await page.getByText('Word bank: everyday').waitFor();
+
     await tid(page, 'tab-members').click();
     await tid(page, 'invite-student').click();
     const code = (await tid(page, 'invite-code').innerText()).trim();
@@ -227,8 +249,10 @@ async function record(page, ms = 1200) {
     console.log('\nA different teacher with a same-name language gets a separate space');
     await signUp(page, 'Ravi', 'ravi@example.com');
     await page.getByRole('heading', { name: 'My languages' }).waitFor();
-    const other = await createSpace(page, 'private', 'Konkani', 'Goan, Saxtti');
+    const other = await createSpace(page, 'private', 'Konkani', 'Goan, Saxtti', 0, () => shot(page, '09a-create-word-bank'));
     ok(other !== circle, 'second “Konkani” is a different space');
+    await tid(page, 'tab-teach').click();
+    ok(await visible(tid(page, 'bank-empty')), 'a language can start with no built-in words (word bank: none)');
     await tid(page, 'tab-library').click();
     ok(await visible(page.getByText('The library is empty')), 'it does not share Asha’s words');
     await open(page, `/s/${circle}`);
