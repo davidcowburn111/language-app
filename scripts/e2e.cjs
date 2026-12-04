@@ -113,6 +113,81 @@ async function record(page, ms = 1200) {
   await page.getByText('New recording').waitFor();
 }
 
+
+// ---------------- a fake Anthropic API (the real one is never called in tests)
+const TEST_KEY = 'sk-ant-api03-test-key-for-e2e-0123456789abcdef';
+const anthropic = { calls: [], retrieves: 0, batchRequests: null };
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+const entry = (text, meaning, page, extra = {}) => ({ text, romanization: '', meaning, kind: 'word', category: 'other', notes: '', example: '', page: String(page), quote: `${text} ${meaning}`, evidence: 'glossed', ...extra });
+const usage = (input, output) => ({ input_tokens: input, output_tokens: output, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 });
+const message = (text, stop = 'end_turn') => ({ id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text, citations: null }], stop_reason: stop, stop_sequence: null, usage: usage(9000, 1200) });
+function sse(text, stop) {
+  const events = [
+    ['message_start', { type: 'message_start', message: { ...message('', null), content: [], usage: usage(9000, 1) } }],
+    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } }],
+    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }],
+    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+    ['message_delta', { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 1200 } }],
+    ['message_stop', { type: 'message_stop' }],
+  ];
+  return events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('');
+}
+/** What the fake Claude "reads" on each page of the test PDF. */
+function readPages(from, to, batch) {
+  const all = batch
+    ? [entry('चंद्र', 'moon', 1), entry('सूर्य', 'sun', 2)]
+    : [entry('घर', 'house', 1), entry('मासळी', 'fish', 2), entry('आमचें घर', 'our house', 3, { kind: 'phrase', evidence: 'aligned' }), entry('बोका', 'perhaps a cat', 3, { evidence: 'inferred' })];
+  return JSON.stringify({ pronunciation_key: 'x is said like sh', entries: all.filter((e) => +e.page >= from && +e.page <= to) });
+}
+const batchInfo = (ended) => ({
+  id: 'msgbatch_test', type: 'message_batch', processing_status: ended ? 'ended' : 'in_progress',
+  request_counts: { processing: ended ? 0 : 1, succeeded: ended ? 1 : 0, errored: 0, canceled: 0, expired: 0 },
+  created_at: '2026-12-04T00:00:00Z', expires_at: '2026-12-05T00:00:00Z', ended_at: ended ? '2026-12-04T01:00:00Z' : null, archived_at: null, cancel_initiated_at: null,
+  results_url: ended ? 'https://api.anthropic.com/v1/messages/batches/msgbatch_test/results' : null,
+});
+async function fakeAnthropic(route) {
+  const req = route.request();
+  const url = new URL(req.url());
+  const h = req.headers();
+  if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { ...CORS, 'access-control-allow-headers': h['access-control-request-headers'] ?? '*' } });
+  // The SDK sends the key as "Authorization: Bearer …" (older versions used x-api-key).
+  const key = h['x-api-key'] ?? (h.authorization ?? '').replace(/^Bearer /, '');
+  const body = req.postData() ? JSON.parse(req.postData()) : null;
+  anthropic.calls.push({ method: req.method(), path: url.pathname, key, browser: h['anthropic-dangerous-direct-browser-access'], body });
+  const json = (status, data) => route.fulfill({ status, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify(data) });
+  if (key !== TEST_KEY) return json(401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } });
+  if (url.pathname === '/v1/models') return json(200, { data: [{ type: 'model', id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5', created_at: '2026-01-01T00:00:00Z' }], has_more: false, first_id: 'claude-opus-5-5', last_id: 'claude-opus-5-5' });
+  if (url.pathname === '/v1/messages') {
+    const m = /PDF pages? (\d+)(?:–(\d+))? of/.exec(body.messages[0].content.at(-1).text);
+    const from = +m[1];
+    const to = +(m[2] ?? m[1]);
+    // The whole 3-page file is "too much for one reply": the app should split it and try again.
+    const text = to - from >= 2 ? '{"pronunciation_key":"","entries":[{"text":"घ' : readPages(from, to, false);
+    return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'text/event-stream' }, body: sse(text, to - from >= 2 ? 'max_tokens' : 'end_turn') });
+  }
+  if (url.pathname === '/v1/messages/batches' && req.method() === 'POST') {
+    anthropic.batchRequests = body.requests;
+    return json(200, batchInfo(false));
+  }
+  if (url.pathname === '/v1/messages/batches/msgbatch_test') return json(200, batchInfo(++anthropic.retrieves > 1));
+  if (url.pathname === '/v1/messages/batches/msgbatch_test/results') {
+    const lines = anthropic.batchRequests.map((r) => {
+      const [, a, b] = /^p(\d+)-(\d+)$/.exec(r.custom_id);
+      return JSON.stringify({ custom_id: r.custom_id, result: { type: 'succeeded', message: message(readPages(+a, +b, true)) } });
+    });
+    return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/binary' }, body: lines.join('\n') + '\n' });
+  }
+  return json(404, { type: 'error', error: { type: 'not_found_error', message: url.pathname } });
+}
+
+async function makePdf(context, pages) {
+  const p = await context.newPage();
+  await p.setContent(pages.map((t, i) => `<p style="font-size:30px">${t}</p>${i < pages.length - 1 ? '<div style="page-break-after:always"></div>' : ''}`).join(''));
+  const pdf = await p.pdf({ format: 'A5' });
+  await p.close();
+  return pdf;
+}
+
 (async () => {
   const server = await startServer();
   const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
@@ -120,8 +195,16 @@ async function record(page, ms = 1200) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  // (The fake Claude API answering 401 to a wrong key is expected.)
+  page.on('console', (m) => m.type() === 'error' && !(m.location().url ?? '').includes('api.anthropic.com') && errors.push(m.text()));
   page.on('dialog', (d) => void d.accept());
+  await context.route('https://api.anthropic.com/**', fakeAnthropic);
+  // The Claude key must never be sent anywhere except Anthropic's API.
+  const keyLeaks = [];
+  page.on('request', (r) => {
+    if (new URL(r.url()).hostname === 'api.anthropic.com') return;
+    if (JSON.stringify(r.headers()).includes(TEST_KEY) || (r.postData() ?? '').includes(TEST_KEY) || r.url().includes(TEST_KEY)) keyLeaks.push(r.url());
+  });
 
   try {
     // ------------------------------------------------------------ private circle
@@ -306,6 +389,66 @@ async function record(page, ms = 1200) {
     await tid(page, 'import-left-have').waitFor();
     ok((await tid(page, 'import-left-have').innerText()).includes('3'), 'importing again skips words already in the library');
     ok((await tid(page, 'import-go').innerText()).includes('Import 1 as drafts'), 'several parts can be imported together');
+
+    console.log('\nConnect Claude: the app reads a PDF with the person’s own API key (fake API)');
+    await open(page, `/s/${other}/teach`);
+    await open(page, `/s/${other}/import`);
+    ok(await visible(tid(page, 'claude-reader-off')), 'without a key, the import screen points to Connect Claude');
+    await open(page, '/settings');
+    await page.fill('[data-testid=claude-key]', 'sk-ant-api03-wrong-key-0000000000000000000000');
+    await tid(page, 'claude-key-save').click();
+    ok(await visible(page.getByText('didn’t accept your API key')), 'a wrong key is rejected when connecting');
+    await page.fill('[data-testid=claude-key]', TEST_KEY);
+    await tid(page, 'claude-key-save').click();
+    await tid(page, 'claude-connected').waitFor();
+    ok((await tid(page, 'claude-connected').innerText()).includes('sk-ant-…cdef'), 'the key is checked, saved on the device and shown masked');
+    await tid(page, 'connect-claude').screenshot({ path: path.join(OUT, '09d-connect-claude.png') });
+    const pdf = await makePdf(context, ['घर house', 'मासळी fish', 'आमचें घर our house']);
+    await open(page, `/s/${other}/import`);
+    await tid(page, 'claude-file').setInputFiles({ name: 'goan-reader.pdf', mimeType: 'application/pdf', buffer: pdf });
+    await tid(page, 'claude-file-info').waitFor();
+    ok((await tid(page, 'claude-file-info').innerText()).includes('3 pages'), 'the PDF’s pages are counted');
+    ok((await tid(page, 'claude-read').innerText()).includes('about'), 'a cost estimate is shown before anything is sent');
+    await page.fill('[data-testid=claude-title]', 'A Goan Reader');
+    await tid(page, 'claude-reader').screenshot({ path: path.join(OUT, '09e-claude-estimate.png') });
+    await tid(page, 'claude-read').click();
+    await tid(page, 'claude-read-result').waitFor({ timeout: 15000 });
+    const reads = anthropic.calls.filter((c) => c.path === '/v1/messages');
+    ok(reads.map((c) => /PDF pages? ([\d–]+)/.exec(c.body.messages[0].content.at(-1).text)[1]).join(',') === '1–3,1–2,3', 'pages too long for one reply are split and read again');
+    const req = reads[0].body;
+    ok(
+      req.model === 'claude-opus-5-5' && req.stream === true && req.system[0].cache_control?.type === 'ephemeral' && req.output_config?.format?.type === 'json_schema' && req.messages[0].content[0].type === 'document',
+      'requests send the pages as a PDF, with cached instructions and an enforced reply shape',
+    );
+    ok(Buffer.from(reads[1].body.messages[0].content[0].source.data, 'base64').subarray(0, 4).toString() === '%PDF', 'each group of pages is sent as its own PDF');
+    ok(reads.every((c) => c.key === TEST_KEY && c.browser === 'true'), 'the key goes straight from the device to Anthropic');
+    ok((await countOf(page, '[data-testid=import-row]', 3)) === 3, 'what Claude read goes to the same review (3 words; the guess is left out)');
+    ok(await visible(tid(page, 'import-left-guess')), 'Claude’s guesses are left out');
+    ok(await visible(tid(page, 'claude-save-copy')), 'a copy of the file can be saved to import again for free');
+    await shot(page, '09f-claude-review');
+    await tid(page, 'import-go').click();
+    await tid(page, 'import-done').waitFor();
+    ok((await tid(page, 'import-done').innerText()).includes('3 words imported'), 'Claude’s words are imported as drafts');
+
+    await open(page, `/s/${other}/teach`);
+    await open(page, `/s/${other}/import`);
+    await tid(page, 'claude-file').setInputFiles({ name: 'goan-reader.pdf', mimeType: 'application/pdf', buffer: pdf });
+    await page.fill('[data-testid=claude-title]', 'A Goan Reader, part 2');
+    await tid(page, 'claude-batch').click();
+    await tid(page, 'pending-batches').waitFor();
+    ok(anthropic.batchRequests?.length === 1 && anthropic.batchRequests[0].custom_id === 'p1-3' && !('stream' in anthropic.batchRequests[0].params), 'half-price batch is sent');
+    await page.getByText('Still reading').waitFor();
+    ok(true, 'the import screen shows the batch is still being read');
+    await tid(page, 'batch-check').click();
+    await tid(page, 'claude-read-result').waitFor();
+    ok((await countOf(page, '[data-testid=import-row]', 2)) === 2, 'once the batch is done, its words go to the review');
+    await tid(page, 'import-go').click();
+    await tid(page, 'import-done').waitFor();
+    await open(page, `/s/${other}/teach`);
+    await open(page, `/s/${other}/import`);
+    await tid(page, 'import-steps').waitFor();
+    ok((await tid(page, 'pending-batches').count()) === 0, 'an imported batch is cleared');
+    ok(keyLeaks.length === 0, `the key was never sent anywhere else${keyLeaks.length ? `: ${keyLeaks[0]}` : ''}`);
     await open(page, `/s/${circle}`);
     ok(await visible(page.getByText('This space isn’t available')), 'Ravi cannot open Asha’s circle');
     await signOut(page);
@@ -390,6 +533,7 @@ async function record(page, ms = 1200) {
   } catch (e) {
     failures++;
     console.error('✘', e.message);
+    if (anthropic.calls.length) console.error('fake API calls:', anthropic.calls.map((c) => `${c.method} ${c.path} key=${String(c.key).slice(-6)}`).join(' | '));
     await shot(page, 'failure').catch(() => undefined);
     if (errors.length) console.error('page errors:', errors.slice(0, 5));
   } finally {

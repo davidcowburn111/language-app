@@ -6,6 +6,8 @@ import { isNative, shareText } from '../../platform';
 import { go, showToast, user } from '../../state';
 import { Card, ErrorNote, Field, Header, Page, useAction } from '../components/common';
 import { UpdatesCard } from '../components/Updates';
+import { ConnectClaudeCard } from '../components/ConnectClaude';
+import { forgetClaudeKey } from '../../claude/key';
 
 export function SettingsScreen() {
   const u = user.value;
@@ -45,6 +47,7 @@ export function SettingsScreen() {
                   type="button"
                   onClick={async () => {
                     await api.signOut();
+                    forgetClaudeKey(); // a Claude key belongs to the person, not the device
                     go('/', true);
                   }}
                   data-testid="sign-out"
@@ -55,6 +58,7 @@ export function SettingsScreen() {
             </form>
           )}
           <UpdatesCard />
+          <ConnectClaudeCard />
           <Card class="stack-sm">
             <h2 class="card-title">About</h2>
             <p>

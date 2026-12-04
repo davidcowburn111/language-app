@@ -18,6 +18,7 @@
     "apk": "npm run build:app && cd android && ./gradlew assembleRelease"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.17.0",
     "@capacitor-community/text-to-speech": "8.0.2",
     "@capacitor/android": "8.6.2",
     "@capacitor/app": "8.1.2",
@@ -26,6 +27,7 @@
     "@capgo/capacitor-updater": "8.54.2",
     "@preact/signals": "2.11.4",
     "@supabase/supabase-js": "2.119.0",
+    "pdf-lib": "1.17.1",
     "preact": "10.29.8",
     "qrcode-generator": "2.0.4",
     "workbox-window": "7.4.1"

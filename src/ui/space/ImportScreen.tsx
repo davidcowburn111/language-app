@@ -20,6 +20,9 @@ import {
 } from '../../domain/importFile';
 import { can } from '../../domain/permissions';
 import { showToast } from '../../state';
+import { downloadFile } from '../../platform';
+import { money } from '../../claude/models';
+import { ClaudeReader, PendingBatches, type ReadResult } from './ClaudeReader';
 import { Badge, Card, ErrorNote, Field, useAction } from '../components/common';
 import type { SectionProps } from './SpaceScreen';
 
@@ -70,14 +73,18 @@ export function ImportScreen({ data, setData }: SectionProps) {
   const [rights, setRights] = useState(false);
   const [shown, setShown] = useState<Record<string, number>>({});
   const [done, setDone] = useState<Entry[] | null>(null);
+  /** Set when Claude read the source in the app: a note about pages it couldn't read, and the cost. */
+  const [origin, setOrigin] = useState<ReadResult | null>(null);
+  const [batchTick, setBatchTick] = useState(0);
   const { busy, error, setError, run } = useAction();
 
   const analysed = useMemo(() => (parsed ? analyseImport(parsed.items, data.entries) : []), [parsed, data.entries]);
 
   if (!can(role, 'addEntry')) return <p class="muted">Only people who can add words can import.</p>;
 
-  const check = (text: string) => {
+  const check = (text: string, from: ReadResult | null = null) => {
     setError(null);
+    setOrigin(from);
     try {
       const p = parseImport(text);
       const a = analyseImport(p.items, data.entries);
@@ -118,6 +125,7 @@ export function ImportScreen({ data, setData }: SectionProps) {
       if (!chosen.length) throw new Error('Tick at least one word to import.');
       const added = await api.importEntries(data.space.id, draftsFor(chosen, parsed.source, data.space.id));
       setData({ ...data, entries: [...data.entries, ...added] });
+      if (origin?.batchId) (await import('../../claude/reader')).forgetBatch(origin.batchId);
       setDone(added);
       showToast(`Imported ${added.length} as drafts ✓`);
     });
@@ -182,6 +190,18 @@ export function ImportScreen({ data, setData }: SectionProps) {
             </button>
           </div>
           {(src.author || src.year || src.kind) && <p class="small muted">{[src.author, src.year, src.kind].filter(Boolean).join(' · ')}</p>}
+          {origin && (
+            <div class="stack-sm" data-testid="claude-read-result">
+              <p class="small">
+                Read by Claude with your API key{origin.cost > 0 ? ` for about ${money(origin.cost)}` : ''}.{' '}
+                <button class="link" onClick={() => downloadFile(`${(src.title || 'import').replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60)}.json`, origin.file, 'application/json')} data-testid="claude-save-copy">
+                  Save a copy of the file
+                </button>{' '}
+                <span class="muted">(to import again later without paying again)</span>
+              </p>
+              {origin.note && <p class="callout-inline small" data-testid="claude-read-note">{origin.note}</p>}
+            </div>
+          )}
           {!src.title && <p class="small warn-text">The file doesn’t name its source, so the words won’t be credited. Ask Claude to fill in "source".</p>}
           {mismatch && (
             <p class="callout-inline" data-testid="import-mismatch">
@@ -288,6 +308,7 @@ export function ImportScreen({ data, setData }: SectionProps) {
   // ------------------------------------------------------------ get the file
   return (
     <div class="stack">
+      <PendingBatches key={batchTick} space={data.space} onResult={(r) => check(r.file, r)} />
       <Card class="stack-sm">
         <h2 class="card-title">📖 Import words from a book</h2>
         <p>
@@ -339,6 +360,8 @@ export function ImportScreen({ data, setData }: SectionProps) {
         </div>
         <ErrorNote error={error} />
       </Card>
+
+      <ClaudeReader space={data.space} onResult={(r) => check(r.file, r)} onBatch={() => setBatchTick((n) => n + 1)} />
     </div>
   );
 }
