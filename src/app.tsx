@@ -10,6 +10,7 @@ import { HomeScreen } from './ui/screens/HomeScreen';
 import { InstallScreen } from './ui/screens/InstallScreen';
 import { JoinScreen, pendingInvite } from './ui/screens/JoinScreen';
 import { SettingsScreen } from './ui/screens/SettingsScreen';
+import { SpeakerScreen } from './ui/screens/SpeakerScreen';
 import { SpaceScreen } from './ui/space/SpaceScreen';
 
 function parse(r: string) {
@@ -28,6 +29,8 @@ function Screen() {
   if (first === 'get') return <InstallScreen />;
   if (first === 's' && second) return <SpaceScreen key={second} id={second} section={third ?? ''} rest={rest.join('/')} query={query} />;
   if (first === 'join') return <JoinScreen key={second ?? ''} code={second} />;
+  // A native speaker answering a teacher's link: no account, no app chrome.
+  if (first === 'r' && second) return <SpeakerScreen key={second} token={second} />;
 
   if (!signedIn) return <AuthScreen />;
   if (first === 'new') return <CreateSpaceScreen />;
@@ -39,14 +42,21 @@ export function App() {
   // Signed up from an invite link and confirmed by email: go back to the invite.
   useEffect(() => {
     const code = pendingInvite();
-    if (user.value && code && (route.value === '/' || route.value === '/signin')) go(`/join/${code}`, true);
+    const atStart = route.value === '/' || route.value === '/signin';
+    if (user.value && code && atStart) go(`/join/${code}`, true);
+    // Signed in from an open project's "Sign in to join": go back and join it.
+    const after = sessionStorage.getItem('langapp.afterSignIn');
+    if (user.value && after && atStart && !code) {
+      sessionStorage.removeItem('langapp.afterSignIn');
+      go(after, true);
+    }
   }, [user.value?.id]);
 
   if (!authReady.value) return <Spinner label="Starting…" />;
   if (passwordRecovery.value && user.value) return <NewPasswordScreen />;
   return (
     <>
-      <UpdateBanner />
+      {!route.value.startsWith('/r/') && <UpdateBanner />}
       <Screen />
       <ToastHost />
     </>

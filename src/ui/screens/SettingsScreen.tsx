@@ -3,16 +3,34 @@ import { useState } from 'preact/hooks';
 import { api } from '../../api';
 import { APP_NAME, SITE_URL } from '../../config/backend';
 import { isNative, shareText } from '../../platform';
-import { go, showToast, user } from '../../state';
+import { errorText, go, showToast, user } from '../../state';
 import { Card, ErrorNote, Field, Header, Page, useAction } from '../components/common';
 import { UpdatesCard } from '../components/Updates';
 import { ConnectClaudeCard } from '../components/ConnectClaude';
-import { forgetClaudeKey } from '../../claude/key';
+import { claudeKey, forgetClaudeKey } from '../../claude/key';
 
 export function SettingsScreen() {
   const u = user.value;
   const [name, setName] = useState(u?.displayName ?? '');
   const { busy, error, run } = useAction();
+
+  const signOut = async () => {
+    const hasKey = !!claudeKey.value;
+    const ok = confirm(
+      hasKey
+        ? 'Sign out? Your Claude key will be removed from this device, so you’ll need to paste it again next time you sign in.'
+        : `Sign out of ${APP_NAME} on this device?`,
+    );
+    if (!ok) return;
+    try {
+      await api.signOut();
+    } catch (e) {
+      showToast(errorText(e));
+      return;
+    }
+    forgetClaudeKey(); // a Claude key belongs to the person, not the device
+    go('/', true);
+  };
 
   return (
     <>
@@ -42,18 +60,6 @@ export function SettingsScreen() {
                 <button class="btn btn-primary" disabled={busy || name.trim() === u.displayName} type="submit">
                   Save
                 </button>
-                <button
-                  class="btn"
-                  type="button"
-                  onClick={async () => {
-                    await api.signOut();
-                    forgetClaudeKey(); // a Claude key belongs to the person, not the device
-                    go('/', true);
-                  }}
-                  data-testid="sign-out"
-                >
-                  Sign out
-                </button>
               </div>
             </form>
           )}
@@ -71,7 +77,7 @@ export function SettingsScreen() {
               <li>
                 <strong>Open projects</strong> are public: anyone can listen and learn. Words added there are shared under CC BY-SA 4.0.
               </li>
-              <li>Each space belongs to the person who started it, so two people teaching different dialects of the same language each have their own.</li>
+              <li>Each circle or project belongs to the person who started it, so two people teaching different dialects of the same language each have their own.</li>
             </ul>
             <div class="row">
               <button
@@ -90,6 +96,14 @@ export function SettingsScreen() {
               )}
             </div>
           </Card>
+          {u && (
+            <Card class="stack-sm">
+              {claudeKey.value && <p class="small muted">Signing out also removes your Claude key from this device.</p>}
+              <button class="btn btn-block" type="button" onClick={() => void signOut()} data-testid="sign-out">
+                Sign out
+              </button>
+            </Card>
+          )}
         </div>
       </Page>
     </>

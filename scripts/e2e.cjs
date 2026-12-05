@@ -85,7 +85,10 @@ async function createSpace(page, kind, name, variant, bankSize = null, beforeSub
   await tid(page, `kind-${kind}`).click();
   await page.fill('input[name=name]', name);
   await page.fill('input[name=variant]', variant);
-  if (bankSize !== null) await tid(page, `bank-size-${bankSize}`).click();
+  if (bankSize !== null) {
+    await tid(page, 'more-options').click();
+    await tid(page, `bank-size-${bankSize}`).click();
+  }
   if (beforeSubmit) await beforeSubmit();
   await tid(page, 'create-submit').click();
   await page.waitForURL(/#\/s\/[0-9a-f-]+$/);
@@ -462,6 +465,104 @@ async function makePdf(context, pages) {
     await page.getByRole('heading', { name: 'Your student' }).waitFor();
     ok(await page.locator('.student-goal').getByText('Priya').isVisible(), 'teacher sees the student’s progress toward the goal');
     await shot(page, '08-teacher-goal');
+
+    // ------------------------------------------------------------ asking a native speaker
+    console.log('\nAsking a native speaker: a one-time link, no account needed');
+    await open(page, `/s/${circle}/teach`);
+    ok(await visible(tid(page, 'ask-card')), 'Teach offers to ask a native speaker');
+    await open(page, `/s/${circle}/ask/new?source=type`);
+    await page.fill('[data-testid=ask-typed]', 'Good night\nThe monsoon has come');
+    await tid(page, 'ask-typed-add').click();
+    await tid(page, 'ask-source-more').click();
+    await page.locator('[data-testid=ask-item] input').first().check();
+    const moreVoiceFor = (await page.locator('[data-testid=ask-item]').first().innerText()).split(' · ')[0].trim();
+    await tid(page, 'ask-source-bank').click();
+    await page.locator('[data-testid=ask-item] input').first().check();
+    ok((await tid(page, 'ask-count').innerText()).startsWith('4 words'), 'teacher chooses typed words, a recorded word and a word-bank prompt');
+    await shot(page, '11a-ask-words');
+    await tid(page, 'ask-next').click();
+    await page.fill('[data-testid=ask-label]', 'Aaji');
+    ok((await page.inputValue('[data-testid=ask-message]')).startsWith('Hello Aaji!'), 'the message greets the speaker by name');
+    await tid(page, 'ask-create').click();
+    await tid(page, 'link-share').waitFor();
+    const linkUrl = await page.inputValue('[data-testid=link-url]');
+    const token = linkUrl.split('#/r/')[1];
+    ok(!!token && token.length >= 20, 'a private link is made to send');
+    await tid(page, 'link-copy').click();
+    ok(await visible(page.getByText('Link copied')), 'the link can be copied');
+    await shot(page, '11b-ask-share');
+    await open(page, `/s/${circle}/ask`);
+    ok((await tid(page, 'link-row').innerText()).includes('Not opened yet'), 'the teacher’s list shows the link isn’t opened yet');
+    await signOut(page);
+
+    // The speaker: no account, just the link.
+    await open(page, `/r/${token}`);
+    ok((await tid(page, 'speaker-hello').innerText()).includes('Hello Aaji!'), 'the speaker is greeted by name, without signing in');
+    await shot(page, '12-speaker-welcome');
+    await tid(page, 'speaker-start').click();
+    ok(await visible(page.getByText('Please add your name')), 'the speaker is asked for their name');
+    await page.fill('[data-testid=speaker-name]', 'Shanta Naik');
+    await page.fill('[data-testid=speaker-place]', 'Malvan');
+    await tid(page, 'speaker-start').click();
+    ok(await visible(page.getByText('Please tick the box')), 'and to agree to how their answers are used');
+    await tid(page, 'speaker-consent').check();
+    await tid(page, 'speaker-start').click();
+    ok((await tid(page, 'speaker-prompt').innerText()) === 'Good night', 'one word at a time, starting with the first');
+    const speak = async () => {
+      await tid(page, 'rec-start').click();
+      await page.waitForTimeout(1200);
+      await tid(page, 'rec-stop').click();
+      await page.getByText('✓ Recorded').waitFor();
+    };
+    await speak();
+    ok(await visible(page.getByText('Saved ✓')), 'a recording saves by itself');
+    await shot(page, '13-speaker-word');
+    await tid(page, 'speaker-next').click();
+    await page.fill('[data-testid=speaker-text]', 'पावस आयलो');
+    await tid(page, 'speaker-next').click();
+    ok((await tid(page, 'speaker-prompt').innerText()) === moreVoiceFor, 'the third word is the one that already has a recording');
+    await speak();
+    await tid(page, 'speaker-next').click();
+    await tid(page, 'speaker-skip-unknown').click();
+    await tid(page, 'speaker-summary').waitFor();
+    ok((await tid(page, 'speaker-summary').innerText()).startsWith('3 answered · 1 skipped'), 'skipping the last word goes to the check page');
+    await open(page, '/');
+    await open(page, `/r/${token}`);
+    await tid(page, 'speaker-summary').waitFor();
+    ok(true, 'coming back to the link carries on where they stopped');
+    await shot(page, '14-speaker-check');
+    await tid(page, 'speaker-submit').click();
+    await tid(page, 'speaker-thanks').waitFor();
+    ok(true, 'the speaker submits and is thanked');
+    await open(page, '/');
+    await open(page, `/r/${token}`);
+    ok(await visible(tid(page, 'speaker-submitted')), 'after submitting, the link stops taking answers');
+
+    // The teacher adds what they sent.
+    await signIn(page, 'asha@example.com');
+    await open(page, `/s/${circle}/teach`);
+    ok(await visible(tid(page, 'ask-news')), 'the teacher is told the speaker sent their answers');
+    ok((await tid(page, 'tab-teach').innerText()).includes('(1)'), 'the Teach tab shows it too');
+    await tid(page, 'ask-review').click();
+    await tid(page, 'link-speaker').waitFor();
+    ok((await tid(page, 'link-speaker').innerText()).includes('Shanta Naik'), 'the teacher sees who answered, and where they’re from');
+    ok((await countOf(page, '[data-testid=answer-card]', 4)) === 4, 'all four answers are listed, including the skipped one');
+    await shot(page, '15-teacher-review');
+    await tid(page, 'answer-add-all').click();
+    ok(await visible(page.getByText('Added 3')), 'Add all adds the three answers');
+    ok((await countOf(page, '.answer-card .badge-good', 3)) === 3, 'each is marked as added');
+    await open(page, `/s/${circle}/library`);
+    await page.fill('input[type=search]', 'Good night');
+    ok((await countOf(page, '.entry-row .play-btn', 1)) === 1, 'a typed word became a new word with the speaker’s recording');
+    await page.fill('input[type=search]', 'monsoon');
+    ok(await visible(page.getByText('पावस आयलो')), 'a written answer became a new word');
+    ok(await visible(page.getByText('Voice: Shanta Naik (Malvan)')), 'new words credit the speaker');
+    await page.fill('input[type=search]', moreVoiceFor);
+    await tid(page, 'voices-toggle').first().click();
+    ok((await tid(page, 'voice-row').first().innerText()).includes('Shanta Naik'), 'a word that had a recording keeps hers as another voice');
+    await shot(page, '16-library-voices');
+    await open(page, `/s/${circle}/teach`);
+    ok(await visible(tid(page, 'ask-card')), 'once reviewed, the notice goes away');
     await signOut(page);
 
     // ------------------------------------------------------------ open project
@@ -506,14 +607,14 @@ async function makePdf(context, pages) {
     await tid(page, 'contribute-consent').check();
     await tid(page, 'contribute-submit').click();
     await tid(page, 'contribute-done').waitFor();
-    ok((await tid(page, 'contribute-done').innerText()).includes('will review'), 'teacher shares 3 circle words; they wait for review');
+    ok((await tid(page, 'contribute-done').innerText()).includes('will review'), 'teacher shares 5 circle words (2 from the speaker); they wait for review');
     await signOut(page);
 
     await signIn(page, 'mara@example.com');
     await open(page, `/s/${project}/review`);
     await shot(page, '09-review-queue');
-    const pending = await countOf(page, '[data-testid=review-card]', 4);
-    ok(pending === 4, `maintainer sees 4 additions to review (${pending})`);
+    const pending = await countOf(page, '[data-testid=review-card]', 6);
+    ok(pending === 6, `maintainer sees 6 additions to review (${pending})`);
     for (let i = 0; i < pending; i++) {
       await tid(page, 'approve').first().click();
       await page.waitForTimeout(150);
@@ -522,8 +623,8 @@ async function makePdf(context, pages) {
     await signOut(page);
 
     await open(page, `/s/${project}/library`);
-    ok((await countOf(page, '[data-testid=entry-row]', 4)) === 4, 'signed-out visitors now see the 4 approved words');
-    ok((await countOf(page, '.entry-row .play-btn', 2)) === 2, 'copied recordings came along');
+    ok((await countOf(page, '[data-testid=entry-row]', 6)) === 6, 'signed-out visitors now see the 6 approved words');
+    ok((await countOf(page, '.entry-row .play-btn', 3)) === 3, 'copied recordings came along, the speaker’s included');
     ok(await visible(tid(page, 'join-open')), 'visitors are invited to join');
     await shot(page, '10-open-library');
     await open(page, `/s/${circle}`);

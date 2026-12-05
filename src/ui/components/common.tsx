@@ -1,7 +1,7 @@
 /** Small shared UI pieces. */
 import type { ComponentChildren, JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { go, toast } from '../../state';
+import { dismissToast, go, toast } from '../../state';
 
 export function Header({ title, sub, backTo, right }: { title: string; sub?: string; backTo?: string; right?: ComponentChildren }) {
   return (
@@ -34,13 +34,24 @@ export function Card({ children, class: cls, ...rest }: { children: ComponentChi
   );
 }
 
-export function Field({ label, hint, children }: { label: string; hint?: string; children: ComponentChildren }) {
-  return (
-    <label class="field">
+/**
+ * A labelled form field. Use group for anything that isn't a single input (a recorder, radio buttons):
+ * a <label> would pass taps on its text to the first button inside it.
+ */
+export function Field({ label, hint, children, group }: { label: string; hint?: string; children: ComponentChildren; group?: boolean }) {
+  const inner = (
+    <>
       <span class="field-label">{label}</span>
       {children}
       {hint && <span class="field-hint">{hint}</span>}
-    </label>
+    </>
+  );
+  return group ? (
+    <div class="field" role="group" aria-label={label}>
+      {inner}
+    </div>
+  ) : (
+    <label class="field">{inner}</label>
   );
 }
 
@@ -86,8 +97,20 @@ export function ErrorNote({ error }: { error: string | null }) {
 export function ToastHost() {
   const t = toast.value;
   return t ? (
-    <div class="toast" role="status" key={t.id}>
-      {t.text}
+    <div class={`toast ${t.action ? 'has-action' : ''}`} role="status" key={t.id}>
+      <span>{t.text}</span>
+      {t.action && (
+        <button
+          class="toast-action"
+          onClick={() => {
+            dismissToast();
+            t.action!.run();
+          }}
+          data-testid="toast-action"
+        >
+          {t.action.label}
+        </button>
+      )}
     </div>
   ) : null;
 }

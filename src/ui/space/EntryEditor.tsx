@@ -1,11 +1,11 @@
 /** Add or edit an entry: write it, romanize it, record it, add notes. */
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../../api';
 import type { Entry, EntryKind, EntryStatus, Role } from '../../api/types';
 import { CATEGORIES, PROMPT_BY_ID } from '../../content/prompts';
 import { today } from '../../domain/dates';
 import { can, canEditEntry, effectiveStatus } from '../../domain/permissions';
-import { go, showToast, user } from '../../state';
+import { go, setLeaveGuard, showToast, user } from '../../state';
 import { Card, ErrorNote, Field, useAction } from '../components/common';
 import { Recorder, type Clip } from '../components/Audio';
 import { activeGoal, teachQueue } from './model';
@@ -13,7 +13,7 @@ import type { SectionProps } from './SpaceScreen';
 import { setHidden } from './wordBankActions';
 import { needsVoice } from '../../domain/importFile';
 
-export function EntryEditor({ data, setData, entryId, promptId, voice = false }: SectionProps & { entryId: string | null; promptId: string | null; voice?: boolean }) {
+export function EntryEditor({ data, setData, updateData, entryId, promptId, voice = false, from = null }: SectionProps & { entryId: string | null; promptId: string | null; voice?: boolean; from?: string | null }) {
   const uid = user.value?.id ?? null;
   const role = data.space.my_role;
   const existing = entryId ? (data.entries.find((e) => e.id === entryId) ?? null) : promptId ? (data.entries.find((e) => e.prompt_id === promptId && e.status === 'draft' && e.created_by === uid) ?? null) : null;
@@ -29,6 +29,24 @@ export function EntryEditor({ data, setData, entryId, promptId, voice = false }:
   const [clip, setClip] = useState<Clip | null>(null);
   const [audioPath, setAudioPath] = useState<string | null>(existing?.audio_path ?? null);
   const { busy, error, run } = useAction();
+  const meaningRef = useRef<HTMLInputElement>(null);
+  // Leaving with a new recording or typed changes asks first (a speaker's voice is hard to get again).
+  const dirty =
+    !!clip ||
+    text !== (existing?.text ?? '') ||
+    roman !== (existing?.romanization ?? '') ||
+    notes !== (existing?.notes ?? '') ||
+    (audioPath ?? null) !== (existing?.audio_path ?? null) ||
+    meaning !== (existing?.meaning ?? prompt?.text ?? '');
+  const latest = useRef({ dirty, clip: !!clip });
+  latest.current = { dirty, clip: !!clip };
+  useEffect(() => {
+    setLeaveGuard(() =>
+      latest.current.clip ? 'Discard your new recording? It hasn’t been saved.' : latest.current.dirty ? 'Leave without saving your changes?' : null,
+    );
+    return () => setLeaveGuard(null);
+  }, []);
+  const leaveSaved = () => setLeaveGuard(null);
   // "Needs your voice": imported drafts, recorded one after another.
   const voiceList = voice && existing ? needsVoice(data.entries, uid) : [];
   const voiceNext = (entries: Entry[]) => {
@@ -46,7 +64,10 @@ export function EntryEditor({ data, setData, entryId, promptId, voice = false }:
   const isOpen = data.space.visibility === 'open';
   const save = (status: EntryStatus, next: boolean) =>
     void run(async () => {
-      if (!meaning.trim()) throw new Error('Add what it means.');
+      if (!meaning.trim()) {
+        meaningRef.current?.focus();
+        throw new Error('Add what it means.');
+      }
       if (status !== 'draft' && !text.trim() && !clip && !audioPath) throw new Error('Write it or record it (or both).');
       let entry: Entry = await api.saveEntry({
         id: existing?.id,
@@ -65,6 +86,7 @@ export function EntryEditor({ data, setData, entryId, promptId, voice = false }:
       const entries = existing ? data.entries.map((e) => (e.id === entry.id ? entry : e)) : [...data.entries, entry];
       const newData = { ...data, entries };
       setData(newData);
+      leaveSaved();
       const real = effectiveStatus(role, status);
       showToast(real === 'draft' ? 'Draft saved' : real === 'pending' ? 'Sent for review ✓' : 'Saved ✓');
       if (next && voice) goNextVoice(entries);
@@ -72,13 +94,14 @@ export function EntryEditor({ data, setData, entryId, promptId, voice = false }:
         const q = teachQueue(newData, activeGoal(newData.goals, uid), today(), uid).queue;
         const n = q.find((t) => t.promptId !== entry.prompt_id);
         go(n ? `${base}/entry/new?prompt=${encodeURIComponent(n.promptId)}` : `${base}/teach`, true);
-      } else go(`${base}/${existing ? 'library' : 'teach'}`);
+      } else go(`${base}/${existing && from !== 'teach' ? 'library' : 'teach'}`);
     });
 
   const remove = () =>
     void run(async () => {
       if (!existing || !confirm('Delete this entry and its recording?')) return;
       await api.deleteEntry(existing.id);
+      leaveSaved();
       setData({ ...data, entries: data.entries.filter((e) => e.id !== existing.id), reviews: data.reviews.filter((r) => r.entry_id !== existing.id) });
       showToast('Deleted');
       go(`${base}/library`);
@@ -90,36 +113,56 @@ export function EntryEditor({ data, setData, entryId, promptId, voice = false }:
   const noEquivalent = () =>
     void run(async () => {
       if (!prompt) return;
-      const d = await setHidden(data, [prompt.id], true);
+      const d = await setHidden(data, [prompt.id], true, updateData);
       if (!d) return;
       setData(d);
       const n = teachQueue(d, activeGoal(d.goals, uid), today(), uid).queue.find((t) => t.promptId !== prompt.id);
       go(n ? `${base}/entry/new?prompt=${encodeURIComponent(n.promptId)}` : `${base}/teach`, true);
     });
 
+  const isNew = !existing;
+  const nextFlow = isNew || voiceList.length > 0;
+  const skipNext = () => {
+    if (voiceList.length > 0) return goNextVoice(data.entries);
+    const q = teachQueue(data, activeGoal(data.goals, uid), today(), uid).queue;
+    const i = q.findIndex((t) => t.promptId === promptId);
+    const n = q[i + 1];
+    go(n ? `${base}/entry/new?prompt=${encodeURIComponent(n.promptId)}` : `${base}/teach`, true);
+  };
+  const meaningField = (
+    <Field label={`Meaning in ${data.space.explain_in}`} hint={prompt ? undefined : 'What it means, the way you’d explain it to a learner.'}>
+      <input ref={meaningRef} name="meaning" required value={meaning} onInput={(e) => setMeaning(e.currentTarget.value)} data-testid="entry-meaning" />
+    </Field>
+  );
+
   return (
-    <form class="stack" onSubmit={(e) => (e.preventDefault(), save('published', !existing || voiceList.length > 0))}>
+    <form class="stack" onSubmit={(e) => (e.preventDefault(), save('published', nextFlow))}>
       {voiceList.length > 0 && (
         <p class="callout-inline" data-testid="voice-banner">
           🎙 Needs your voice: {voiceList.length} left. Record it, check the writing, then {publishLabelFor(isOpen, role).toLowerCase()} and go to the next.
         </p>
       )}
-      {prompt && (
+      {prompt ? (
         <Card class="prompt-card">
           <span class="small muted">In {data.space.name}{data.space.variant ? ` (${data.space.variant})` : ''}, how do you say…</span>
           <p class="prompt-text" data-testid="prompt-text">
             {prompt.text}
           </p>
           {prompt.hint && <p class="small muted">{prompt.hint}</p>}
-          {!existing && can(role, 'review') && (
+          {isNew && can(role, 'review') && (
             <button type="button" class="btn btn-ghost btn-small" onClick={noEquivalent} disabled={busy} data-testid="entry-no-equivalent">
-              No equivalent in {data.space.name}: skip it
+              There’s no word for this in {data.space.name}: hide it
             </button>
           )}
         </Card>
+      ) : (
+        <h2 class="section-title" data-testid="entry-heading">
+          {isNew ? 'Add your own word' : existing?.meaning ? `Edit “${existing.meaning}”` : 'Edit word'}
+        </h2>
       )}
       <Card class="stack">
-        <Field label="Record it" hint="Say it the way you would naturally. Up to 30 seconds.">
+        {!prompt && meaningField}
+        <Field label="Record it" hint="Say it the way you would naturally. Up to 30 seconds." group>
           <Recorder clip={clip} onClip={setClip} existing={audioPath} onRemoveExisting={() => setAudioPath(null)} />
         </Field>
         <Field label="Write it" hint="In your script. Leave empty if the language isn’t written.">
@@ -128,9 +171,7 @@ export function EntryEditor({ data, setData, entryId, promptId, voice = false }:
         <Field label="How it sounds in English letters (optional)">
           <input name="romanization" value={roman} onInput={(e) => setRoman(e.currentTarget.value)} data-testid="entry-roman" />
         </Field>
-        <Field label={`Meaning in ${data.space.explain_in}`}>
-          <input name="meaning" required value={meaning} onInput={(e) => setMeaning(e.currentTarget.value)} data-testid="entry-meaning" />
-        </Field>
+        {prompt && meaningField}
         <Field label="Notes (optional)" hint="When to use it, who you’d say it to, the literal meaning…">
           <textarea name="notes" rows={2} value={notes} onInput={(e) => setNotes(e.currentTarget.value)} />
         </Field>
@@ -156,41 +197,38 @@ export function EntryEditor({ data, setData, entryId, promptId, voice = false }:
         )}
       </Card>
       <ErrorNote error={error} />
-      <div class="actions-col">
-        {(!existing || voiceList.length > 0) && (
-          <button class="btn btn-primary" disabled={busy} type="submit" data-testid="save-next">
-            {busy ? 'Saving…' : `${publishLabel} & next`}
+      {/* Less common choices, away from the main buttons. */}
+      <div class="actions-col secondary-actions">
+        {nextFlow && (
+          <button class="btn btn-ghost" type="button" disabled={busy} onClick={() => save('published', false)} data-testid="save-entry">
+            {publishLabel} and finish
           </button>
         )}
-        <button class={existing && !voiceList.length ? 'btn btn-primary' : 'btn'} type="button" disabled={busy} onClick={() => save('published', false)} data-testid="save-entry">
-          {publishLabel}
-        </button>
-        <button class="btn btn-ghost" type="button" disabled={busy} onClick={() => save('draft', false)}>
-          Save as draft (record later)
-        </button>
-        {!existing && promptId && (
-          <button
-            class="btn btn-ghost"
-            type="button"
-            onClick={() => {
-              const q = teachQueue(data, activeGoal(data.goals, uid), today(), uid).queue;
-              const i = q.findIndex((t) => t.promptId === promptId);
-              const n = q[i + 1];
-              go(n ? `${base}/entry/new?prompt=${encodeURIComponent(n.promptId)}` : `${base}/teach`, true);
-            }}
-            data-testid="skip"
-          >
-            Skip for now
-          </button>
-        )}
-        {voiceList.length > 0 && (
-          <button class="btn btn-ghost" type="button" onClick={() => goNextVoice(data.entries)} data-testid="voice-skip">
-            Skip for now
+        {(isNew || existing?.status === 'draft') && (
+          <button class="btn btn-ghost" type="button" disabled={busy} onClick={() => save('draft', false)} data-testid="save-draft">
+            Keep as a draft (record later)
           </button>
         )}
         {existing && (
-          <button class="btn btn-danger" type="button" disabled={busy} onClick={remove}>
-            Delete
+          <button class="btn btn-ghost danger-text" type="button" disabled={busy} onClick={remove} data-testid="delete-entry">
+            Delete this word
+          </button>
+        )}
+      </div>
+      {/* The main buttons stay in reach at the bottom of the screen. */}
+      <div class="action-bar">
+        {nextFlow && (promptId || voiceList.length > 0) && (
+          <button class="btn" type="button" disabled={busy} onClick={skipNext} data-testid={voiceList.length > 0 ? 'voice-skip' : 'skip'}>
+            Skip
+          </button>
+        )}
+        {nextFlow ? (
+          <button class="btn btn-primary grow" disabled={busy} type="submit" data-testid="save-next">
+            {busy ? 'Saving…' : `${publishLabel} & next ›`}
+          </button>
+        ) : (
+          <button class="btn btn-primary grow" type="button" disabled={busy} onClick={() => save('published', false)} data-testid="save-entry">
+            {busy ? 'Saving…' : existing?.status === 'draft' && publishLabel === 'Save' ? 'Publish' : publishLabel}
           </button>
         )}
       </div>

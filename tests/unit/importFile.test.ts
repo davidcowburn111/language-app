@@ -67,11 +67,11 @@ describe('reading an import file', () => {
 
   it('explains what’s wrong with files it can’t read', () => {
     expect(() => parseImport('')).toThrow(ImportError);
-    expect(() => parseImport('hello there')).toThrow(/no import file/);
-    expect(() => parseImport('{"format":"language-app-import","entries":[{"text":"a"')).toThrow(/complete JSON/);
+    expect(() => parseImport('hello there')).toThrow(/doesn’t look like Claude’s word list/);
+    expect(() => parseImport('{"format":"language-app-import","entries":[{"text":"a"')).toThrow(/cut off or incomplete/);
     expect(() => parseImport('{"format":"something-else","entries":[]}')).toThrow(/something-else/);
     expect(() => parseImport(file([], { version: 9 }))).toThrow(/newer version/);
-    expect(() => parseImport('{"words2":[]}')).toThrow(/no "entries"/);
+    expect(() => parseImport('{"words2":[]}')).toThrow(/no list of words/);
   });
 
   it('accepts a bare list of entries', () => {

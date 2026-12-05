@@ -174,12 +174,129 @@ export interface Review {
   first_seen: string;
   reps: number;
   lapses: number;
+  /** When it was last practised (set by the server; teachers see when a student last practised). */
+  updated_at?: string;
 }
 
 export interface ContributeResult {
   copied: number;
   status: EntryStatus;
 }
+
+// ---------------- speaker links and voices
+
+/** What the teacher asks for: a recording and writing, only a recording, or only writing. */
+export type LinkWants = 'both' | 'audio' | 'text';
+export type LinkStatus = 'open' | 'submitted' | 'closed';
+
+/** One word or phrase on a speaker link. key: p:<prompt id>, e:<entry id> or x:<typed>. */
+export interface LinkItem {
+  key: string;
+  /** What to say, in the space's explain_in language. */
+  prompt: string;
+  hint?: string;
+  kind?: EntryKind;
+  category?: string;
+}
+
+export interface SpeakerLink {
+  id: string;
+  language_id: string;
+  /** The secret in the link: whoever has it can answer until they submit. */
+  token: string;
+  created_by: string;
+  /** The teacher's name, as the speaker sees it. */
+  asked_by: string;
+  /** Who it's for, e.g. "Aaji". */
+  label: string;
+  message: string;
+  wants: LinkWants;
+  items: LinkItem[];
+  status: LinkStatus;
+  speaker_name: string;
+  speaker_place: string;
+  consent: boolean;
+  opened_at: string | null;
+  submitted_at: string | null;
+  created_at: string;
+}
+
+export interface SpeakerLinkInput {
+  language_id: string;
+  label: string;
+  message: string;
+  wants: LinkWants;
+  items: LinkItem[];
+}
+
+/** unknown = "I don't know this one"; nosay = "we don't say this". */
+export type AnswerSkip = 'unknown' | 'nosay';
+export type AnswerReview = 'new' | 'added' | 'dismissed';
+
+/** What the speaker gave for one item (as their page sees it). audio_path is in the speaker-audio bucket. */
+export interface SpeakerAnswerDraft {
+  item_key: string;
+  text: string;
+  romanization: string;
+  note: string;
+  skipped: AnswerSkip | null;
+  audio_path: string | null;
+  audio_mime: string | null;
+}
+
+export interface SpeakerAnswer extends SpeakerAnswerDraft {
+  link_id: string;
+  review: AnswerReview;
+  updated_at: string;
+}
+
+/** What a speaker's page gets from the link's token. Items and answers are empty once it's no longer open. */
+export interface OpenedLink {
+  id: string;
+  status: LinkStatus;
+  asked_by: string;
+  label: string;
+  message: string;
+  wants: LinkWants;
+  items: LinkItem[];
+  speaker_name: string;
+  speaker_place: string;
+  consent: boolean;
+  language: { name: string; variant: string; explain_in: string; visibility: Visibility; license: string };
+  answers: SpeakerAnswerDraft[];
+  answered: number;
+}
+
+/** Another speaker's recording of a word (the entry's own recording is the main one). */
+export interface Voice {
+  id: string;
+  entry_id: string;
+  language_id: string;
+  speaker_name: string;
+  speaker_place: string;
+  text: string;
+  romanization: string;
+  audio_path: string;
+  audio_mime: string;
+  link_id: string | null;
+  created_by: string;
+  created_at: string;
+}
+
+export interface VoiceInput {
+  entry: Entry;
+  speaker_name: string;
+  speaker_place: string;
+  text: string;
+  romanization: string;
+  link_id: string | null;
+}
+
+/**
+ * Recordings in the speaker-audio bucket are played through audioUrl() with this prefix, so the same
+ * play buttons work for both.
+ */
+export const SPEAKER_AUDIO = 'speaker:';
 
 /** LINK_ERROR: an email link (confirm account, reset password) had expired or was already used. */
 export type AuthEvent = 'SIGNED_IN' | 'SIGNED_OUT' | 'PASSWORD_RECOVERY' | 'INITIAL' | 'LINK_ERROR';
@@ -241,4 +358,30 @@ export interface Api {
   saveStudySettings(spaceId: string, days: number[], minutes: number): Promise<void>;
   reviews(spaceId: string): Promise<Review[]>;
   saveReview(review: Review): Promise<void>;
+
+  // Speaker links: the teacher's side (teachers and maintainers)
+  speakerLinks(spaceId: string): Promise<SpeakerLink[]>;
+  createSpeakerLink(input: SpeakerLinkInput): Promise<SpeakerLink>;
+  /** Close a link, or reopen it so the speaker can change their answers. */
+  setSpeakerLinkStatus(linkId: string, status: 'open' | 'closed'): Promise<SpeakerLink>;
+  /** Delete a link, its answers and its recordings (recordings already added to words are kept). */
+  deleteSpeakerLink(linkId: string): Promise<void>;
+  speakerAnswers(linkIds: string[]): Promise<SpeakerAnswer[]>;
+  markSpeakerAnswer(linkId: string, itemKey: string, review: AnswerReview): Promise<void>;
+  /** Make a speaker's recording a word's own recording. */
+  useSpeakerAudio(entry: Entry, speakerAudioPath: string, mime: string): Promise<Entry>;
+
+  // Voices: more than one speaker per word
+  voices(spaceId: string): Promise<Voice[]>;
+  /** Keep a speaker's recording as another voice for a word. */
+  addVoice(input: VoiceInput, speakerAudioPath: string, mime: string): Promise<Voice>;
+  deleteVoice(voice: Voice): Promise<void>;
+
+  // Speaker links: the speaker's side (no account, only the link's token)
+  openSpeakerLink(token: string): Promise<OpenedLink | null>;
+  saveSpeakerAbout(token: string, name: string, place: string, consent: boolean): Promise<boolean>;
+  saveSpeakerAnswer(token: string, answer: SpeakerAnswerDraft): Promise<boolean>;
+  /** Upload a recording for one item; returns its path in the speaker-audio bucket. */
+  uploadSpeakerAudio(linkId: string, itemKey: string, blob: Blob, mime: string): Promise<string>;
+  submitSpeakerLink(token: string): Promise<boolean>;
 }

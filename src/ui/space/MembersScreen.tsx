@@ -1,7 +1,7 @@
 /** People in the space: invites (private circles), roles, removing and leaving. */
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { api } from '../../api';
-import type { Invite, Role } from '../../api/types';
+import type { Invite, Member, Role } from '../../api/types';
 import { SITE_URL } from '../../config/backend';
 import { formatDate } from '../../domain/dates';
 import { formatCode, inviteLink } from '../../domain/invite';
@@ -12,19 +12,45 @@ import { Badge, Card, ErrorNote, useAction, useLoad } from '../components/common
 import { QRCode } from '../components/QRCode';
 import type { SectionProps } from './SpaceScreen';
 
-function InvitePanel({ data }: Pick<SectionProps, 'data'>) {
+type InviteRole = Invite['role'];
+
+/** A code is shown again (rather than making a new one) while it has at least this many days left. */
+const REUSE_DAYS_LEFT = 2;
+
+/** The newest invite for a role that still works for a while, if there is one. */
+function reusableInvite(list: Invite[], role: InviteRole): Invite | null {
+  const until = Date.now() + REUSE_DAYS_LEFT * 86400_000;
+  return list.filter((i) => i.role === role && !i.revoked && new Date(i.expires_at).getTime() > until).sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null;
+}
+
+function InvitePanel({ data, autoInvite }: Pick<SectionProps, 'data'> & { autoInvite: InviteRole | null }) {
   const uid = user.value?.id ?? null;
   const isOwner = data.space.owner_id === uid;
   const invites = useLoad(() => api.listInvites(data.space.id), [data.space.id]);
+  const loading = !invites.data && !invites.error;
   const [shown, setShown] = useState<Invite | null>(null);
+  const [autoDone, setAutoDone] = useState(false);
   const { busy, error, run } = useAction();
 
-  const create = (role: 'student' | 'teacher') =>
+  /** Show the newest code for that role that still works; only make a new one when there's none. */
+  const show = (role: InviteRole) =>
     void run(async () => {
+      const list = invites.data ?? [];
+      const reuse = reusableInvite(list, role);
+      if (reuse) return setShown(reuse);
       const inv = await api.createInvite(data.space.id, role);
       setShown(inv);
-      invites.setData([inv, ...(invites.data ?? [])]);
+      invites.setData([inv, ...list]);
     });
+
+  // Arriving with ?invite=student (e.g. from the home screen): show the code straight away, once the codes have loaded.
+  useEffect(() => {
+    if (autoDone || loading || !autoInvite || (autoInvite === 'teacher' && !isOwner)) return;
+    setAutoDone(true);
+    show(autoInvite);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, autoInvite]);
+
   const active = (invites.data ?? []).filter((i) => !i.revoked && new Date(i.expires_at) > new Date());
 
   return (
@@ -32,11 +58,11 @@ function InvitePanel({ data }: Pick<SectionProps, 'data'>) {
       <h2 class="card-title">Invite someone you know</h2>
       <p class="small muted">Only people with an invite can see this circle. Codes work for 14 days; revoke one any time.</p>
       <div class="row">
-        <button class="btn btn-primary" disabled={busy} onClick={() => create('student')} data-testid="invite-student">
+        <button class="btn btn-primary" disabled={busy || loading} onClick={() => show('student')} data-testid="invite-student">
           Invite a student
         </button>
         {isOwner && (
-          <button class="btn" disabled={busy} onClick={() => create('teacher')} data-testid="invite-teacher">
+          <button class="btn" disabled={busy || loading} onClick={() => show('teacher')} data-testid="invite-teacher">
             Invite a co-teacher
           </button>
         )}
@@ -84,12 +110,13 @@ function InviteCard({ inv, name }: { inv: Invite; name: string }) {
   return (
     <div class="invite-card" data-testid="invite-card">
       <p class="small">
-        Ask your {inv.role === 'student' ? 'student' : 'co-teacher'} to scan this, open the link, or type the code in the app under <em>Join with a code</em>.
+        Ask your {inv.role === 'student' ? 'student' : 'co-teacher'} to scan this with their phone’s camera, open the link, or type the code in the app under <em>Join with a code</em>.
       </p>
       <QRCode text={link} size={200} />
       <p class="invite-code" data-testid="invite-code">
         {formatCode(inv.code)}
       </p>
+      <p class="small muted">Works until {formatDate(inv.expires_at.slice(0, 10))}</p>
       <button
         class="btn"
         onClick={async () => {
@@ -103,7 +130,7 @@ function InviteCard({ inv, name }: { inv: Invite; name: string }) {
   );
 }
 
-export function MembersScreen({ data, setData, reload }: SectionProps) {
+export function MembersScreen({ data, setData, reload, invite }: SectionProps & { invite?: string | null }) {
   const uid = user.value?.id ?? null;
   const role = data.space.my_role;
   const isPrivate = data.space.visibility === 'private';
@@ -111,12 +138,29 @@ export function MembersScreen({ data, setData, reload }: SectionProps) {
   const isOwner = data.space.owner_id === uid;
   const { busy, error, run } = useAction();
 
-  const setRole = (userId: string, r: Role) =>
+  const autoInvite: InviteRole | null = invite === 'student' || invite === 'teacher' ? invite : null;
+  const kind = isPrivate ? 'circle' : 'project';
+
+  const setRole = (m: Member, select: HTMLSelectElement) => {
+    const r = select.value as Role;
+    if (r === m.role) return;
+    const name = m.display_name || 'this person';
+    // Teachers and maintainers can change everything: check before handing that over.
+    if ((r === 'teacher' || r === 'maintainer') && !confirm(`Make ${name} a ${ROLE_LABEL[r].toLowerCase()}?\n\n${ROLE_LABEL[r]}: ${ROLE_HELP[r]}`)) {
+      select.value = m.role;
+      return;
+    }
     void run(async () => {
-      await api.setMemberRole(data.space.id, userId, r);
-      setData({ ...data, members: data.members.map((m) => (m.user_id === userId ? { ...m, role: r } : m)) });
-      showToast('Role changed');
+      try {
+        await api.setMemberRole(data.space.id, m.user_id, r);
+      } catch (e) {
+        select.value = m.role;
+        throw e;
+      }
+      setData({ ...data, members: data.members.map((x) => (x.user_id === m.user_id ? { ...x, role: r } : x)) });
+      showToast(`${m.display_name || 'This person'} is now a ${ROLE_LABEL[r].toLowerCase()}`);
     });
+  };
   const remove = (userId: string, name: string) =>
     void run(async () => {
       if (!confirm(`Remove ${name || 'this person'} from ${data.space.name}?`)) return;
@@ -127,7 +171,7 @@ export function MembersScreen({ data, setData, reload }: SectionProps) {
     if (!confirm(`Leave ${data.space.name}? ${isPrivate ? 'You’ll need a new invite to come back.' : ''}`)) return;
     try {
       await api.leaveSpace(data.space.id);
-      showToast('You left the space');
+      showToast(`You left ${data.space.name}`);
       go('/', true);
     } catch (e) {
       showToast(errorText(e));
@@ -136,38 +180,44 @@ export function MembersScreen({ data, setData, reload }: SectionProps) {
 
   return (
     <div class="stack">
-      {isPrivate && can(role, 'invite') && <InvitePanel data={data} />}
+      {isPrivate && can(role, 'invite') && <InvitePanel data={data} autoInvite={autoInvite} />}
       <Card class="list">
         {data.members.map((m) => {
           const owner = m.user_id === data.space.owner_id;
           const editable = manage && !owner && m.user_id !== uid && (isOwner || m.role !== 'teacher');
+          const name = m.display_name || 'Someone';
           return (
             <div key={m.user_id} class="member-row" data-testid="member-row">
-              <div>
-                <strong>{m.display_name || 'Someone'}</strong>
-                {m.user_id === uid && <span class="muted"> (you)</span>}
-                <div class="small muted">
-                  {owner ? 'Started this space · ' : ''}joined {formatDate(m.joined_at.slice(0, 10))}
+              {/* Controls go on their own line, so the name isn't squeezed on a narrow phone. */}
+              <div class="grow stack-sm">
+                <div>
+                  <strong>{name}</strong>
+                  {m.user_id === uid && <span class="muted"> (you)</span>}
+                  <div class="small muted">
+                    {owner ? `Started this ${kind} · ` : ''}joined {formatDate(m.joined_at.slice(0, 10))}
+                  </div>
                 </div>
+                {editable && (
+                  <div class="row">
+                    <label class="row">
+                      <span class="small muted">Role</span>
+                      <select aria-label={`Role for ${name}`} value={m.role} disabled={busy} onChange={(e) => setRole(m, e.currentTarget)}>
+                        {ROLES_FOR[data.space.visibility]
+                          .filter((r) => isOwner || (r !== 'teacher' && r !== 'maintainer'))
+                          .map((r) => (
+                            <option key={r} value={r}>
+                              {ROLE_LABEL[r]}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <button class="btn btn-small" aria-label={`Remove ${name}`} disabled={busy} onClick={() => remove(m.user_id, m.display_name)}>
+                      Remove
+                    </button>
+                  </div>
+                )}
               </div>
-              {editable ? (
-                <div class="row">
-                  <select aria-label="Role" value={m.role} disabled={busy} onChange={(e) => setRole(m.user_id, e.currentTarget.value as Role)}>
-                    {ROLES_FOR[data.space.visibility]
-                      .filter((r) => isOwner || (r !== 'teacher' && r !== 'maintainer'))
-                      .map((r) => (
-                        <option key={r} value={r}>
-                          {ROLE_LABEL[r]}
-                        </option>
-                      ))}
-                  </select>
-                  <button class="icon-btn" aria-label="Remove" disabled={busy} onClick={() => remove(m.user_id, m.display_name)}>
-                    ✕
-                  </button>
-                </div>
-              ) : (
-                <Badge tone={m.role === 'teacher' || m.role === 'maintainer' ? 'accent' : 'neutral'}>{ROLE_LABEL[m.role]}</Badge>
-              )}
+              {!editable && <Badge tone={m.role === 'teacher' || m.role === 'maintainer' ? 'accent' : 'neutral'}>{ROLE_LABEL[m.role]}</Badge>}
             </div>
           );
         })}

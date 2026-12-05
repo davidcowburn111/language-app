@@ -1,7 +1,7 @@
 /** Derived data for a space: the active goal, plans, and the teacher's recording queue. */
-import type { Entry, Goal, Member, Review, Role, SpaceSummary, StudySettings } from '../../api/types';
+import type { Entry, Goal, Member, Review, Role, SpaceSummary, SpeakerAnswer, SpeakerLink, StudySettings, Voice } from '../../api/types';
 import { PROMPTS, PROMPT_BY_ID, teachingOrder } from '../../content/prompts';
-import { addDays } from '../../domain/dates';
+import { addDays, relativeDay, toISODate } from '../../domain/dates';
 import { can } from '../../domain/permissions';
 import { buildPlan, DEFAULT_SETTINGS, recordNext, type Plan, type RecordNextItem } from '../../domain/plan';
 import { bankPrompts, wordBankOf, type WordBank } from '../../content/wordBank';
@@ -13,6 +13,11 @@ export interface SpaceData {
   settings: StudySettings[];
   reviews: Review[];
   members: Member[];
+  /** Other speakers' recordings of words (whoever can see a word can hear them). */
+  voices: Voice[];
+  /** Speaker links and their answers (teachers and maintainers only). */
+  links: SpeakerLink[];
+  answers: SpeakerAnswer[];
 }
 
 export const entryKey = (e: Entry) => e.prompt_id ?? `entry:${e.id}`;
@@ -140,3 +145,13 @@ export function roleOf(data: SpaceData | null): Role | null {
 }
 
 export const canTeach = (role: Role | null) => can(role, 'addEntry');
+
+/** "Practised today" / "Last practised 3 days ago" / "Hasn't practised yet", for the teacher's view of a student. */
+export function lastPractised(reviews: Pick<Review, 'user_id' | 'updated_at'>[], userId: string, day: string): string {
+  let last = '';
+  for (const r of reviews) if (r.user_id === userId && r.updated_at && r.updated_at > last) last = r.updated_at;
+  if (!last) return 'Hasn’t practised yet';
+  const on = toISODate(new Date(last));
+  if (on >= day) return 'Practised today';
+  return `Last practised ${relativeDay(on, day)}`;
+}

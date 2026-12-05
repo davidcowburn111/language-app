@@ -4,7 +4,8 @@
 --
 -- People: A = teacher of a private Malvani Konkani circle, B = A's student, C = signed-in outsider,
 -- D = teacher of a *different* private Konkani circle, M = maintainer of an open project,
--- K = contributor there, R = trusted contributor there, anon = not signed in.
+-- K = contributor there, R = trusted contributor there, anon = not signed in (also: a native speaker
+-- answering a speaker link).
 
 create or replace function pg_temp.rls_test()
 returns table (ok boolean, check_name text, detail text)
@@ -22,6 +23,9 @@ declare
   la uuid; ld uuid; lo uuid;
   e1 uuid; e2 uuid; o1 uuid; o2 uuid; o3 uuid; o4 uuid;
   code text;
+  sl uuid; sl2 uuid; v1 uuid;
+  tok text; tok2 text;
+  j jsonb;
   n int;
   s text;
   failed boolean;
@@ -78,6 +82,14 @@ begin
     results := array_append(results, ('true|student saves own progress|')::text);
     insert into public.study_settings (language_id, study_days, daily_minutes) values (la, '{1,3,5}', 20);
     results := array_append(results, ('true|student saves study settings|')::text);
+    insert into public.study_settings (user_id, language_id, study_days, daily_minutes, updated_at) values (B, la, '{2,4}', 30, now())
+    on conflict (user_id, language_id) do update set user_id = excluded.user_id, language_id = excluded.language_id, study_days = excluded.study_days,
+      daily_minutes = excluded.daily_minutes, updated_at = excluded.updated_at;
+    insert into public.reviews (user_id, entry_id, language_id, box, due_on, first_seen, reps, lapses, updated_at) values (B, e1, la, 2, current_date + 3, current_date, 1, 0, now())
+    on conflict (user_id, entry_id) do update set user_id = excluded.user_id, entry_id = excluded.entry_id, language_id = excluded.language_id, box = excluded.box,
+      due_on = excluded.due_on, first_seen = excluded.first_seen, reps = excluded.reps, lapses = excluded.lapses, updated_at = excluded.updated_at;
+    select box || ':' || (select daily_minutes from public.study_settings where user_id = B and language_id = la) into s from public.reviews where user_id = B and entry_id = e1;
+    results := array_append(results, (format('%s|progress and study days save the way the app sends them|%s', s = '2:30', s))::text);
     failed := false;
     begin
       insert into public.goals (language_id, title, target_date, items, shared) values (la, 'Mine for everyone', current_date + 30, '[]', true);
@@ -112,6 +124,12 @@ begin
     exception when others then failed := true;
     end;
     results := array_append(results, (format('%s|a private circle cannot be made public|', failed))::text);
+    failed := false;
+    begin
+      update public.entries set created_by = B, author_name = 'Priya' where id = e1;
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|who added a word can''t be rewritten|', failed))::text);
 
     perform set_config('request.jwt.claims', json_build_object('sub', B, 'role', 'authenticated')::text, true);
     select count(*) into n from public.goals where language_id = la;
@@ -356,6 +374,231 @@ begin
     update public.entries set status = 'published' where language_id = lo and created_by = K and meaning like '% (import)';
     get diagnostics n = row_count;
     results := array_append(results, (format('%s|others cannot publish someone else’s imports|%s', n = 0, n))::text);
+
+    -- ---------- speaker links: a one-time link for a native speaker, no account needed ----------
+    perform set_config('role', 'authenticated', true);
+    perform set_config('request.jwt.claims', json_build_object('sub', A, 'role', 'authenticated')::text, true);
+    insert into public.speaker_links (language_id, label, message, wants, items)
+    values (la, 'Aaji', 'Please record these for Priya', 'both', jsonb_build_array(
+      jsonb_build_object('key', 'greet.hello', 'prompt', 'Hello'),
+      jsonb_build_object('key', 'e:' || e1, 'prompt', 'Hello (again)'),
+      jsonb_build_object('key', 'x:goodnight', 'prompt', 'Good night', 'hint', 'to a child')))
+    returning id, token into sl, tok;
+    select asked_by || ':' || status into s from public.speaker_links where id = sl;
+    results := array_append(results, (format('%s|teacher creates a speaker link|%s', s = 'Aaji:open' and length(tok) >= 24, s))::text);
+    failed := false;
+    begin
+      insert into public.speaker_links (language_id, items) values (la, '[{"key":"Bad Key!","prompt":"x"}]');
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|a link''s word list is checked|', failed))::text);
+    failed := false;
+    begin
+      insert into public.speaker_answers (link_id, item_key, text) values (sl, 'greet.hello', 'fake');
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|teachers cannot write a speaker''s answers|', failed))::text);
+
+    perform set_config('request.jwt.claims', json_build_object('sub', B, 'role', 'authenticated')::text, true);
+    select count(*) into n from public.speaker_links where language_id = la;
+    results := array_append(results, (format('%s|students don''t see the circle''s speaker links|%s', n = 0, n))::text);
+    failed := false;
+    begin
+      insert into public.speaker_links (language_id, items) values (la, '[{"key":"a","prompt":"b"}]');
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|students cannot create speaker links|', failed))::text);
+    perform set_config('request.jwt.claims', json_build_object('sub', D, 'role', 'authenticated')::text, true);
+    select count(*) into n from public.speaker_links where id = sl;
+    results := array_append(results, (format('%s|another teacher cannot see the link|%s', n = 0, n))::text);
+
+    -- the speaker, not signed in
+    perform set_config('role', 'anon', true);
+    perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+    j := public.speaker_link_open(tok);
+    results := array_append(results, (format('%s|the speaker opens the link without an account|%s',
+      j->>'status' = 'open' and jsonb_array_length(j->'items') = 3 and j->'language'->>'name' = 'Konkani' and j->>'asked_by' = 'Aaji', j->>'status'))::text);
+    results := array_append(results, (format('%s|a wrong link opens nothing|', public.speaker_link_open('not-the-token') is null))::text);
+    failed := false;
+    begin
+      select count(*) into n from public.speaker_links;
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|without a token, nobody can list links|', failed))::text);
+    failed := false;
+    begin
+      select count(*) into n from public.speaker_answers;
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|or read answers|', failed))::text);
+    results := array_append(results, (format('%s|the speaker writes a word|', public.speaker_link_answer(tok, 'greet.hello', ' नमस्कार ', 'namaskar', '', null, null, null)))::text);
+    insert into storage.objects (bucket_id, name) values ('speaker-audio', sl || '/e-1.webm');
+    results := array_append(results, ('true|the speaker uploads a recording|')::text);
+    select count(*) into n from storage.objects where bucket_id = 'speaker-audio' and name like sl || '/%';
+    results := array_append(results, (format('%s|and can play it back|%s', n = 1, n))::text);
+    results := array_append(results, (format('%s|and saves it with the word|', public.speaker_link_answer(tok, 'e:' || e1, '', '', 'Said slowly', null, sl || '/e-1.webm', 'audio/webm')))::text);
+    results := array_append(results, (format('%s|the speaker skips a word they don''t know|', public.speaker_link_answer(tok, 'x:goodnight', '', '', '', 'unknown', null, null)))::text);
+    failed := false;
+    begin
+      perform public.speaker_link_answer(tok, 'not.on.list', 'x', '', '', null, null, null);
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|only words on the list can be answered|', failed))::text);
+    failed := false;
+    begin
+      perform public.speaker_link_answer(tok, 'greet.hello', '', '', '', null, la || '/' || e1 || '/a.webm', 'audio/webm');
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|recordings must come from this link''s folder|', failed))::text);
+    failed := false;
+    begin
+      insert into storage.objects (bucket_id, name) values ('speaker-audio', gen_random_uuid() || '/x.webm');
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|uploads need an open link|', failed))::text);
+    j := public.speaker_link_open(tok);
+    results := array_append(results, (format('%s|answers come back when the speaker returns|%s answered',
+      jsonb_array_length(j->'answers') = 3 and (j->>'answered')::int = 2, j->>'answered'))::text);
+    failed := false;
+    begin
+      perform public.speaker_link_submit(tok);
+    exception when others then failed := sqlerrm = 'Add your name first.';
+    end;
+    results := array_append(results, (format('%s|submitting needs the speaker''s name|', failed))::text);
+    perform public.speaker_link_about(tok, ' Shanta Naik ', 'Malvan', false);
+    failed := false;
+    begin
+      perform public.speaker_link_submit(tok);
+    exception when others then failed := sqlerrm like 'Please agree%';
+    end;
+    results := array_append(results, (format('%s|and their agreement|', failed))::text);
+    perform public.speaker_link_about(tok, ' Shanta Naik ', 'Malvan', true);
+    results := array_append(results, (format('%s|the speaker submits|', public.speaker_link_submit(tok)))::text);
+    j := public.speaker_link_open(tok);
+    results := array_append(results, (format('%s|after submitting, the link shows only thanks|%s',
+      j->>'status' = 'submitted' and jsonb_array_length(j->'items') = 0 and jsonb_array_length(j->'answers') = 0 and j->>'message' = '', j->>'status'))::text);
+    results := array_append(results, (format('%s|and accepts no more changes|', not public.speaker_link_answer(tok, 'greet.hello', 'changed', '', '', null, null, null)))::text);
+    failed := false;
+    begin
+      insert into storage.objects (bucket_id, name) values ('speaker-audio', sl || '/late.webm');
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|or uploads|', failed))::text);
+
+    -- the teacher reviews
+    perform set_config('role', 'authenticated', true);
+    perform set_config('request.jwt.claims', json_build_object('sub', A, 'role', 'authenticated')::text, true);
+    select status || ':' || speaker_name || ':' || (opened_at is not null) || ':' || (submitted_at is not null) into s from public.speaker_links where id = sl;
+    results := array_append(results, (format('%s|the teacher sees it was opened and submitted, and by whom|%s', s = 'submitted:Shanta Naik:true:true', s))::text);
+    select count(*) into n from public.speaker_answers where link_id = sl;
+    select text into s from public.speaker_answers where link_id = sl and item_key = 'greet.hello';
+    results := array_append(results, (format('%s|the teacher reads the answers|%s answers, %s', n = 3 and s = 'नमस्कार', n, s))::text);
+    select count(*) into n from storage.objects where bucket_id = 'speaker-audio' and name = sl || '/e-1.webm';
+    results := array_append(results, (format('%s|and hears the recording|', n = 1))::text);
+    update public.speaker_answers set review = 'added' where link_id = sl and item_key = 'greet.hello';
+    get diagnostics n = row_count;
+    results := array_append(results, (format('%s|the teacher marks an answer as added|', n = 1))::text);
+    failed := false;
+    begin
+      update public.speaker_answers set text = 'edited' where link_id = sl;
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|but cannot change what the speaker said|', failed))::text);
+    failed := false;
+    begin
+      update public.speaker_links set consent = true, speaker_name = 'Someone' where id = sl;
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|or speak for the speaker|', failed))::text);
+    update public.speaker_links set status = 'open' where id = sl;
+    select status || ':' || (submitted_at is null) into s from public.speaker_links where id = sl;
+    results := array_append(results, (format('%s|the teacher can reopen a link|%s', s = 'open:true', s))::text);
+    update public.speaker_links set status = 'submitted' where id = sl;
+    select status into s from public.speaker_links where id = sl;
+    results := array_append(results, (format('%s|only the speaker can submit|%s', s = 'open', s))::text);
+    update public.speaker_links set status = 'closed' where id = sl;
+    perform set_config('role', 'anon', true);
+    perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+    j := public.speaker_link_open(tok);
+    results := array_append(results, (format('%s|a closed link stays closed|%s',
+      j->>'status' = 'closed' and not public.speaker_link_answer(tok, 'greet.hello', 'x', '', '', null, null, null), j->>'status'))::text);
+    select count(*) into n from storage.objects where bucket_id = 'speaker-audio' and name like sl || '/%';
+    results := array_append(results, (format('%s|its recordings are private again|%s', n = 0, n))::text);
+
+    perform set_config('role', 'authenticated', true);
+    perform set_config('request.jwt.claims', json_build_object('sub', B, 'role', 'authenticated')::text, true);
+    select count(*) into n from public.speaker_answers where link_id = sl;
+    select count(*) + n into n from storage.objects where bucket_id = 'speaker-audio' and name like sl || '/%';
+    results := array_append(results, (format('%s|students cannot read or hear a speaker''s answers|%s', n = 0, n))::text);
+
+    -- a speaker who happens to be signed in to the app
+    perform set_config('request.jwt.claims', json_build_object('sub', A, 'role', 'authenticated')::text, true);
+    insert into public.speaker_links (language_id, items) values (la, '[{"key":"greet.bye","prompt":"Goodbye"}]') returning id, token into sl2, tok2;
+    perform set_config('request.jwt.claims', json_build_object('sub', C, 'role', 'authenticated')::text, true);
+    perform public.speaker_link_answer(tok2, 'greet.bye', 'येतां', '', '', null, null, null);
+    perform public.speaker_link_about(tok2, 'Ramesh', '', true);
+    perform public.speaker_link_submit(tok2);
+    perform set_config('request.jwt.claims', json_build_object('sub', A, 'role', 'authenticated')::text, true);
+    select status into s from public.speaker_links where id = sl2;
+    results := array_append(results, (format('%s|a speaker who is signed in can submit too|%s', s = 'submitted', s))::text);
+
+    perform set_config('request.jwt.claims', json_build_object('sub', M, 'role', 'authenticated')::text, true);
+    insert into public.speaker_links (language_id, items) values (lo, '[{"key":"nature.rain","prompt":"Rain"}]');
+    results := array_append(results, ('true|maintainers create links for open projects|')::text);
+    perform set_config('request.jwt.claims', json_build_object('sub', K, 'role', 'authenticated')::text, true);
+    failed := false;
+    begin
+      insert into public.speaker_links (language_id, items) values (lo, '[{"key":"nature.rain","prompt":"Rain"}]');
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|contributors cannot|', failed))::text);
+
+    -- ---------- voices: more than one speaker per word ----------
+    perform set_config('request.jwt.claims', json_build_object('sub', A, 'role', 'authenticated')::text, true);
+    insert into public.voices (entry_id, language_id, speaker_name, speaker_place, audio_path, link_id)
+    values (e1, la, 'Shanta Naik', 'Malvan', la || '/' || e1 || '/voice-1.webm', sl) returning id into v1;
+    select created_by::text into s from public.voices where id = v1;
+    results := array_append(results, (format('%s|teacher adds another voice to a word|', s = A::text))::text);
+    insert into public.voices (entry_id, language_id, speaker_name, audio_path) values (e2, la, 'Draft voice', la || '/' || e2 || '/voice-2.webm');
+    failed := false;
+    begin
+      insert into public.voices (entry_id, language_id, speaker_name, audio_path) values (e1, la, 'X', lo || '/' || e1 || '/v.webm');
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|a voice''s recording must sit with its word|', failed))::text);
+    failed := false;
+    begin
+      insert into public.voices (entry_id, language_id, speaker_name, audio_path) values (o1, la, 'X', la || '/' || o1 || '/v.webm');
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|and belong to the same language|', failed))::text);
+    perform set_config('request.jwt.claims', json_build_object('sub', B, 'role', 'authenticated')::text, true);
+    select count(*) into n from public.voices where language_id = la;
+    results := array_append(results, (format('%s|students hear voices of published words only|%s', n = 1, n))::text);
+    failed := false;
+    begin
+      insert into public.voices (entry_id, language_id, speaker_name, audio_path) values (e1, la, 'Me', la || '/' || e1 || '/voice-3.webm');
+    exception when others then failed := true;
+    end;
+    results := array_append(results, (format('%s|students cannot add voices|', failed))::text);
+    delete from public.voices where id = v1;
+    get diagnostics n = row_count;
+    results := array_append(results, (format('%s|or remove them|%s rows', n = 0, n))::text);
+    perform set_config('request.jwt.claims', json_build_object('sub', C, 'role', 'authenticated')::text, true);
+    select count(*) into n from public.voices where language_id = la;
+    results := array_append(results, (format('%s|outsiders hear no voices from a private circle|%s', n = 0, n))::text);
+    perform set_config('request.jwt.claims', json_build_object('sub', M, 'role', 'authenticated')::text, true);
+    insert into public.voices (entry_id, language_id, speaker_name, audio_path)
+    values (o1, lo, 'Ana', lo || '/' || o1 || '/voice-a.webm'), (o4, lo, 'Ben', lo || '/' || o4 || '/voice-b.webm');
+    perform set_config('role', 'anon', true);
+    perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+    select string_agg(speaker_name, ',') into s from public.voices where language_id = lo;
+    results := array_append(results, (format('%s|anyone hears an open project''s voices, for published words|%s', s = 'Ana', s))::text);
+    perform set_config('role', 'authenticated', true);
+    perform set_config('request.jwt.claims', json_build_object('sub', A, 'role', 'authenticated')::text, true);
+    delete from public.voices where id = v1;
+    get diagnostics n = row_count;
+    results := array_append(results, (format('%s|teacher removes a voice|%s rows', n = 1, n))::text);
 
     -- ---------- leaving ----------
     perform set_config('role', 'authenticated', true);

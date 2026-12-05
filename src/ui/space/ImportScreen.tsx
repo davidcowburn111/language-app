@@ -27,7 +27,7 @@ import { Badge, Card, ErrorNote, Field, useAction } from '../components/common';
 import type { SectionProps } from './SpaceScreen';
 
 const GROUPS: { status: ImportStatus; title: string; help: string }[] = [
-  { status: 'prompt', title: 'Fills built-in prompts', help: 'Answers prompts in the library that have no word yet.' },
+  { status: 'prompt', title: 'Matches suggested words', help: 'Words the app suggests that you don’t have yet.' },
   { status: 'new', title: 'New words', help: 'Added as your own words.' },
   { status: 'conflict', title: 'Different from what you have', help: 'You already have another word for these. Nothing is overwritten: if you tick one, it’s added alongside yours.' },
 ];
@@ -202,10 +202,10 @@ export function ImportScreen({ data, setData }: SectionProps) {
               {origin.note && <p class="callout-inline small" data-testid="claude-read-note">{origin.note}</p>}
             </div>
           )}
-          {!src.title && <p class="small warn-text">The file doesn’t name its source, so the words won’t be credited. Ask Claude to fill in "source".</p>}
+          {!src.title && <p class="small warn-text">The file doesn’t say which book it’s from, so the words won’t be credited. Ask Claude to add the book’s title and author.</p>}
           {mismatch && (
             <p class="callout-inline" data-testid="import-mismatch">
-              This file is for {parsed.language}{parsed.variant ? ` (${parsed.variant})` : ''}, but this space is {data.space.name}.
+              This file is for {parsed.language}{parsed.variant ? ` (${parsed.variant})` : ''}, but you’re adding words to {data.space.name}.
             </p>
           )}
           {src.pronunciation_key && (
@@ -215,7 +215,7 @@ export function ImportScreen({ data, setData }: SectionProps) {
             </details>
           )}
           <p class="small muted">
-            {analysed.length.toLocaleString()} entries read. Everything you import becomes a draft credited to the source, so you can check it, record it and publish it.
+            {analysed.length.toLocaleString()} {analysed.length === 1 ? 'word' : 'words'} read. Everything you import becomes a draft credited to the source, so you can check it, record it and publish it.
           </p>
         </Card>
 
@@ -342,12 +342,15 @@ export function ImportScreen({ data, setData }: SectionProps) {
           <summary>See the instructions</summary>
           <textarea class="mono-small" rows={10} readOnly value={instructions} onFocus={(e) => e.currentTarget.select()} />
         </details>
-        <p class="small muted">Using Claude Code? Ask it to “import a book for language-app” and it follows the same format.</p>
+        <details class="small muted">
+          <summary>Using Claude Code?</summary>
+          <p>Ask it to “import a book for language-app” and it follows the same format.</p>
+        </details>
       </Card>
 
       <Card class="stack-sm">
         <Field label="Paste Claude’s reply">
-          <textarea rows={6} value={raw} onInput={(e) => setRaw(e.currentTarget.value)} placeholder='{"format": "language-app-import", …}' data-testid="import-paste" />
+          <textarea rows={6} value={raw} onInput={(e) => setRaw(e.currentTarget.value)} placeholder="Paste Claude’s whole reply here" data-testid="import-paste" />
         </Field>
         <div class="row">
           <button class="btn btn-primary" disabled={!raw.trim()} onClick={() => check(raw)} data-testid="import-check">
@@ -376,7 +379,7 @@ function ImportRow({ a, on, toggle }: { a: AnalysedItem; on: boolean; toggle: ()
         {it.text && it.romanization && <span class="muted"> · {it.romanization}</span>}
         <span> = {it.meaning}</span>
         <span class="small muted import-meta">
-          {a.prompt && a.status === 'prompt' ? `prompt “${a.prompt.text}”` : categoryTitle(it.category)}
+          {a.prompt && a.status === 'prompt' ? `suggested word “${a.prompt.text}”` : categoryTitle(it.category)}
           {it.page && ` · p. ${it.page}`}
           {it.evidence === 'aligned' && ' · from a translation'}
         </span>

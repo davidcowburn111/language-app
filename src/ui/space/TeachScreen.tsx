@@ -12,8 +12,9 @@ import { WORD_BANK_SIZES } from '../../content/wordBank';
 import { activeGoal, teachQueue, wordBank } from './model';
 import type { SectionProps } from './SpaceScreen';
 import { setHidden } from './wordBankActions';
+import { AskCard } from './AskScreen';
 
-export function TeachScreen({ data, setData }: SectionProps) {
+export function TeachScreen({ data, setData, updateData }: SectionProps) {
   const uid = user.value?.id ?? null;
   const day = today();
   const goal = activeGoal(data.goals, uid);
@@ -21,14 +22,22 @@ export function TeachScreen({ data, setData }: SectionProps) {
   const [cat, setCat] = useState<string>('next');
   const base = `#/s/${data.space.id}`;
   const isOpen = data.space.visibility === 'open';
-  const shown = cat === 'next' ? queue.slice(0, 30) : queue.filter((t) => PROMPT_BY_ID.get(t.promptId)?.category === cat);
   const next = queue[0];
+  // The next word has its own card above, so the "Up next" list starts after it.
+  const shown = cat === 'next' ? queue.slice(1, 31) : queue.filter((t) => PROMPT_BY_ID.get(t.promptId)?.category === cat);
   const manager = can(data.space.my_role, 'review');
   const bank = wordBank(data);
   const hide = async (promptId: string) => {
-    const d = await setHidden(data, [promptId], true);
+    const d = await setHidden(data, [promptId], true, updateData);
     if (d) setData(d);
   };
+  // Progress toward the goal leads; the whole word bank is secondary.
+  const hiddenSet = new Set(bank.skipped);
+  const goalKeys = goal ? goal.items.filter((k) => !hiddenSet.has(k)) : [];
+  const published = data.entries.filter((e) => e.status === 'published');
+  const publishedPrompts = new Set(published.map((e) => e.prompt_id).filter(Boolean));
+  const publishedIds = new Set(published.map((e) => e.id));
+  const goalDone = goalKeys.filter((k) => (k.startsWith('entry:') ? publishedIds.has(k.slice(6)) : publishedPrompts.has(k))).length;
   const voice = needsVoice(data.entries, uid);
   const written = voice.filter((e) => e.text || e.romanization);
   const reviewed = isOpen && !can(data.space.my_role, 'publish');
@@ -56,18 +65,24 @@ export function TeachScreen({ data, setData }: SectionProps) {
 
   return (
     <div class="stack">
-      <Card>
-        <div class="row-between">
-          <h2 class="card-title">
-            {answered} of {total} prompts done
-          </h2>
-          <a class="btn btn-small" href={`${base}/entry/new`} data-testid="add-own">
-            ＋ Your own word
-          </a>
-        </div>
-        {total > 0 && <Progress value={(answered / total) * 100} />}
+      <Card class="stack-sm">
+        {goal && goalKeys.length > 0 ? (
+          <>
+            <h2 class="card-title" data-testid="teach-goal-progress">
+              {goalDone} of {goalKeys.length} recorded for the goal
+            </h2>
+            <Progress value={(goalDone / goalKeys.length) * 100} />
+          </>
+        ) : (
+          <>
+            <h2 class="card-title">
+              {answered} of {total} suggested words done
+            </h2>
+            {total > 0 && <Progress value={(answered / total) * 100} />}
+          </>
+        )}
         <p class="small muted">
-          Word bank: {WORD_BANK_SIZES[bank.level]!.title.toLowerCase()}
+          {goal && goalKeys.length > 0 && `${answered} of ${total} done in the `}Word bank: {WORD_BANK_SIZES[bank.level]!.title.toLowerCase()}
           {bank.categories.length > 0 && `, ${bank.categories.length} categories`}
           {bank.skipped.length > 0 && `, ${bank.skipped.length} hidden`}
           {manager && (
@@ -85,10 +100,17 @@ export function TeachScreen({ data, setData }: SectionProps) {
           </p>
         )}
         {isOpen && !can(data.space.my_role, 'publish') && <p class="small muted">Your additions are checked by a maintainer before everyone can see them.</p>}
-        <a class="btn btn-small btn-ghost" href={`${base}/import`} data-testid="open-import">
-          📖 Import words from a book or PDF
-        </a>
+        <div class="row">
+          <a class="btn btn-small grow" href={`${base}/entry/new`} data-testid="add-own">
+            ＋ Add your own word
+          </a>
+          <a class="btn btn-small grow" href={`${base}/import`} data-testid="open-import">
+            📖 Import from a book
+          </a>
+        </div>
       </Card>
+
+      <AskCard data={data} />
 
       {voice.length > 0 && (
         <Card class="stack-sm" data-testid="voice-card">
@@ -105,6 +127,11 @@ export function TeachScreen({ data, setData }: SectionProps) {
                 {reviewed ? 'Send' : 'Publish'} {written.length} without recording
               </button>
             )}
+            {manager && (
+              <a class="btn btn-small btn-ghost" href={`${base}/ask/new?source=voice`} data-testid="voice-ask">
+                Ask a native speaker
+              </a>
+            )}
           </div>
         </Card>
       )}
@@ -119,24 +146,24 @@ export function TeachScreen({ data, setData }: SectionProps) {
           </a>
           {manager && !next.draft && (
             <button class="btn btn-ghost btn-block" onClick={() => void hide(next.promptId)} data-testid="no-equivalent">
-              No equivalent in {data.space.name}: skip it
+              There’s no word for this in {data.space.name}: hide it
             </button>
           )}
         </Card>
       )}
 
       <div class="chips">
-        <button class={cat === 'next' ? 'chip on' : 'chip'} onClick={() => setCat('next')}>
+        <button class={cat === 'next' ? 'chip on' : 'chip'} aria-pressed={cat === 'next'} onClick={() => setCat('next')}>
           Up next
         </button>
         {CATEGORIES.filter((c) => remaining.has(c.id) || cat === c.id).map((c) => (
-          <button key={c.id} class={cat === c.id ? 'chip on' : 'chip'} onClick={() => setCat(c.id)}>
+          <button key={c.id} class={cat === c.id ? 'chip on' : 'chip'} aria-pressed={cat === c.id} onClick={() => setCat(c.id)}>
             {c.icon} {c.title} <span class="muted">{remaining.get(c.id) ?? 0}</span>
           </button>
         ))}
       </div>
       <Card class="list">
-        {shown.length === 0 && <p class="muted pad">All done in {cat === 'next' ? 'the library' : categoryTitle(cat)} ✓</p>}
+        {shown.length === 0 && <p class="muted pad">{cat === 'next' && next ? 'That’s the last one ✓' : `All done in ${cat === 'next' ? 'the word bank' : categoryTitle(cat)} ✓`}</p>}
         {shown.map((t) => {
           const p = PROMPT_BY_ID.get(t.promptId)!;
           return (
@@ -145,7 +172,7 @@ export function TeachScreen({ data, setData }: SectionProps) {
                 <div>
                   <div>{p.text}</div>
                   <div class="small muted">
-                    {categoryTitle(p.category)} · {p.kind}
+                    {categoryTitle(p.category)}
                     {t.neededBy && <span class={t.neededBy <= day ? 'warn-text' : ''}> · needed {t.neededBy <= day ? 'now' : relativeDay(t.neededBy)}</span>}
                   </div>
                 </div>

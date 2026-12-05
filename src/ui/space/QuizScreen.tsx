@@ -1,5 +1,5 @@
 /** A short quiz: hear or read something, pick what it means. */
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { buildQuiz } from '../../domain/quiz';
 import { user } from '../../state';
 import { Card, Empty, Progress } from '../components/common';
@@ -20,6 +20,12 @@ export function QuizScreen({ data }: SectionProps) {
   const [i, setI] = useState(0);
   const [picked, setPicked] = useState<number | null>(null);
   const [score, setScore] = useState(0);
+  const nextRef = useRef<HTMLButtonElement>(null);
+
+  // The options are disabled once one is picked: move focus to "Next" so keyboard users aren't lost.
+  useEffect(() => {
+    if (picked !== null) nextRef.current?.focus({ preventScroll: true });
+  }, [picked]);
 
   if (questions.length === 0)
     return (
@@ -55,6 +61,9 @@ export function QuizScreen({ data }: SectionProps) {
 
   const q = questions[i]!;
   const listen = q.mode === 'listen';
+  const answered = picked !== null;
+  const right = answered && picked === q.answer;
+  const written = q.entry.text || q.entry.romanization;
   return (
     <div class="stack">
       <Progress value={(i / questions.length) * 100} label="Quiz progress" />
@@ -65,30 +74,48 @@ export function QuizScreen({ data }: SectionProps) {
         {listen ? <PlayButton key={q.entry.id} path={q.entry.audio_path} big autoPlay label="Play again" /> : <p class="flash-text">{q.entry.text}</p>}
         {!listen && q.entry.romanization && <p class="flash-roman">{q.entry.romanization}</p>}
         <div class="options">
-          {q.options.map((o, n) => (
-            <button
-              key={n}
-              class={`option ${picked !== null && n === q.answer ? 'is-right' : ''} ${picked === n && n !== q.answer ? 'is-wrong' : ''}`}
-              disabled={picked !== null}
-              onClick={() => {
-                setPicked(n);
-                if (n === q.answer) setScore((s) => s + 1);
-              }}
-              data-testid="quiz-option"
-            >
-              {o}
-            </button>
-          ))}
+          {q.options.map((o, n) => {
+            const isAnswer = answered && n === q.answer;
+            const wrongPick = picked === n && n !== q.answer;
+            return (
+              <button
+                key={n}
+                class={`option ${isAnswer ? 'is-right' : ''} ${wrongPick ? 'is-wrong' : ''}`}
+                disabled={answered}
+                onClick={() => {
+                  setPicked(n);
+                  if (n === q.answer) setScore((s) => s + 1);
+                }}
+                data-testid="quiz-option"
+              >
+                {isAnswer && <span aria-hidden="true">✓ </span>}
+                {wrongPick && <span aria-hidden="true">✗ </span>}
+                {o}
+              </button>
+            );
+          })}
         </div>
-        {picked !== null && (
+        {/* Always in the page, so screen readers announce the result; hidden until there is one. */}
+        <p class={answered ? `lead ${right ? 'good-text' : 'warn-text'}` : 'visually-hidden'} role="status" aria-live="polite" data-testid="quiz-feedback">
+          {answered &&
+            (right ? (
+              <strong>✓ Correct</strong>
+            ) : (
+              <>
+                <strong>✗ Not quite.</strong> It means “{q.options[q.answer]}”.
+              </>
+            ))}
+        </p>
+        {answered && (
           <>
-            {listen && q.entry.text && (
-              <p class="small">
-                {q.entry.text}
-                {q.entry.romanization && ` · ${q.entry.romanization}`}
-              </p>
+            {listen && written && (
+              <>
+                <p class="flash-text">{written}</p>
+                {q.entry.text && q.entry.romanization && <p class="flash-roman">{q.entry.romanization}</p>}
+              </>
             )}
             <button
+              ref={nextRef}
               class="btn btn-primary btn-block"
               onClick={() => {
                 setPicked(null);

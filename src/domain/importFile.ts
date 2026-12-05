@@ -65,6 +65,8 @@ export interface ParsedImport {
 
 export class ImportError extends Error {}
 
+const NOT_A_WORD_LIST = 'This doesn’t look like Claude’s word list. Copy all of Claude’s reply and try again.';
+
 const KINDS: EntryKind[] = ['word', 'phrase', 'sentence'];
 const EVIDENCE: Evidence[] = ['glossed', 'aligned', 'inferred'];
 const CATEGORY_IDS = new Set(CATEGORIES.map((c) => c.id));
@@ -85,7 +87,7 @@ function str(o: Obj, ...keys: string[]): string {
 /** Pull the JSON out of whatever was pasted: a bare file, a ```json block, or several blocks (parts). */
 function jsonDocuments(raw: string): unknown[] {
   const text = raw.replace(/^﻿/, '').trim();
-  if (!text) throw new ImportError('Paste the file Claude gave you, or choose it.');
+  if (!text) throw new ImportError('Paste Claude’s whole reply first, or choose the file it made.');
   const fenced = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)].map((m) => m[1]!.trim());
   const candidates = fenced.length ? fenced : [text];
   const docs: unknown[] = [];
@@ -99,11 +101,11 @@ function jsonDocuments(raw: string): unknown[] {
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       throw new ImportError(
-        `That isn’t complete JSON (${why}). If Claude stopped part-way, ask it to finish the file, or to send that part again as one complete file.`,
+        `Claude’s reply seems to be cut off or incomplete. If Claude stopped part-way, ask it to finish, or to send that part again in one piece. (Details: ${why})`,
       );
     }
   }
-  if (!docs.length) throw new ImportError('There’s no import file in that text. It should start with { and contain "entries".');
+  if (!docs.length) throw new ImportError(NOT_A_WORD_LIST);
   return docs;
 }
 
@@ -131,7 +133,7 @@ function readCategory(v: string): string {
 }
 
 function readItem(o: unknown, n: number): ImportItem | ImportProblem {
-  if (!isObj(o)) return { n, label: `#${n}`, message: 'Not an entry.' };
+  if (!isObj(o)) return { n, label: `#${n}`, message: 'Not a word.' };
   const text = str(o, 'text', 'written', 'form', 'word');
   const romanization = str(o, 'romanization', 'transliteration', 'romanisation');
   const meaning = str(o, 'meaning', 'gloss', 'translation', 'english');
@@ -139,7 +141,7 @@ function readItem(o: unknown, n: number): ImportItem | ImportProblem {
   if (!meaning) return { n, label, message: 'No meaning given.' };
   if (!text && !romanization) return { n, label, message: 'Nothing in the language itself.' };
   if (meaning.length > 500) return { n, label, message: 'Meaning is longer than 500 characters.' };
-  if (text.length > 1000 || romanization.length > 1000) return { n, label, message: 'Longer than 1,000 characters: too long for one entry.' };
+  if (text.length > 1000 || romanization.length > 1000) return { n, label, message: 'Longer than 1,000 characters: too long for one word or phrase.' };
   const kindRaw = str(o, 'kind').toLowerCase() as EntryKind;
   const evRaw = str(o, 'evidence').toLowerCase() as Evidence;
   const pid = str(o, 'prompt_id');
@@ -172,10 +174,10 @@ export function parseImport(raw: string): ParsedImport {
       continue;
     }
     if (!isObj(d)) continue;
-    if (d.format !== undefined && d.format !== IMPORT_FORMAT) throw new ImportError(`This is a “${String(d.format)}” file, not a word import.`);
+    if (d.format !== undefined && d.format !== IMPORT_FORMAT) throw new ImportError(`This is a “${String(d.format)}” file, not Claude’s word list for this app.`);
     if (typeof d.version === 'number' && d.version > IMPORT_VERSION) throw new ImportError('This file was made for a newer version of the app. Check for updates in Settings.');
     const list = d.entries ?? d.items ?? d.words;
-    if (!Array.isArray(list)) throw new ImportError('The file has no "entries" list.');
+    if (!Array.isArray(list)) throw new ImportError(`${NOT_A_WORD_LIST} (There’s no list of words in it.)`);
     rawItems.push(...list);
     language ||= str(d, 'language');
     variant ||= str(d, 'variant', 'dialect');
@@ -183,7 +185,7 @@ export function parseImport(raw: string): ParsedImport {
     if (!source || (!source.title && s.title)) source = s;
     else if (!source.pronunciation_key && s.pronunciation_key) source.pronunciation_key = s.pronunciation_key;
   }
-  if (rawItems.length > MAX_IMPORT_ITEMS) throw new ImportError(`That’s ${rawItems.length.toLocaleString()} entries. Import at most ${MAX_IMPORT_ITEMS.toLocaleString()} at a time: split it into parts.`);
+  if (rawItems.length > MAX_IMPORT_ITEMS) throw new ImportError(`That’s ${rawItems.length.toLocaleString()} words. Import at most ${MAX_IMPORT_ITEMS.toLocaleString()} at a time: ask Claude to split it into parts.`);
   const items: ImportItem[] = [];
   const problems: ImportProblem[] = [];
   rawItems.forEach((o, i) => {
@@ -191,7 +193,7 @@ export function parseImport(raw: string): ParsedImport {
     if ('message' in r) problems.push(r);
     else items.push(r);
   });
-  if (!items.length && !problems.length) throw new ImportError('The file’s "entries" list is empty.');
+  if (!items.length && !problems.length) throw new ImportError('Claude’s word list is empty: there are no words in it.');
   return { language, variant, source: source ?? readSource({}), items, problems };
 }
 

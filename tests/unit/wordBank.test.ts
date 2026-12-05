@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Goal, SpaceSummary } from '../../src/api/types';
 import { PROMPTS } from '../../src/content/prompts';
 import { DEFAULT_WORD_BANK, WORD_BANK_SIZES, bankPrompts, countFor, roughCount, wordBankOf } from '../../src/content/wordBank';
-import { planFor, teachQueue, type SpaceData } from '../../src/ui/space/model';
+import { lastPractised, planFor, teachQueue, type SpaceData } from '../../src/ui/space/model';
 import { entry } from './helpers';
 
 const space = (bank: Partial<SpaceSummary> = {}): SpaceSummary => ({
@@ -21,7 +21,7 @@ const space = (bank: Partial<SpaceSummary> = {}): SpaceSummary => ({
   member_count: 1,
   ...bank,
 });
-const data = (bank: Partial<SpaceSummary> = {}, extra: Partial<SpaceData> = {}): SpaceData => ({ space: space(bank), entries: [], goals: [], settings: [], reviews: [], members: [], ...extra });
+const data = (bank: Partial<SpaceSummary> = {}, extra: Partial<SpaceData> = {}): SpaceData => ({ space: space(bank), entries: [], goals: [], settings: [], reviews: [], members: [], voices: [], links: [], answers: [], ...extra });
 const goal = (items: string[]): Goal => ({
   id: 'g',
   language_id: 'L',
@@ -80,5 +80,21 @@ describe('the word bank in practice', () => {
   it('keeps hidden prompts in a goal once they have an entry', () => {
     const d = data({ skipped_prompts: ['greet.goodbye'] }, { goals: [goal(['greet.hello', 'greet.goodbye'])], entries: [entry({ prompt_id: 'greet.goodbye' })] });
     expect(planFor(d, 'S', '2026-03-01').plan.total).toBe(2);
+  });
+});
+
+describe('lastPractised', () => {
+  const at = (d: string) => new Date(`${d}T10:00:00`).toISOString();
+  it('says when a student last practised, from their own reviews only', () => {
+    const reviews = [
+      { user_id: 'priya', updated_at: at('2026-12-02') },
+      { user_id: 'priya', updated_at: at('2026-12-01') },
+      { user_id: 'sam', updated_at: at('2026-12-05') },
+    ];
+    expect(lastPractised(reviews, 'priya', '2026-12-05')).toBe('Last practised 3 days ago');
+    expect(lastPractised(reviews, 'sam', '2026-12-05')).toBe('Practised today');
+    expect(lastPractised([{ user_id: 'priya', updated_at: at('2026-12-04') }], 'priya', '2026-12-05')).toBe('Last practised yesterday');
+    expect(lastPractised(reviews, 'new', '2026-12-05')).toBe('Hasn’t practised yet');
+    expect(lastPractised([{ user_id: 'priya' }], 'priya', '2026-12-05')).toBe('Hasn’t practised yet');
   });
 });

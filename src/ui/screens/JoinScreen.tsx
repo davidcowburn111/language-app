@@ -16,7 +16,8 @@ export function pendingInvite(): string | null {
 
 export function JoinScreen({ code: fromRoute }: { code?: string }) {
   const [input, setInput] = useState(fromRoute ? formatCode(fromRoute.toUpperCase()) : '');
-  const [info, setInfo] = useState<InviteInfo | null>(null);
+  /** undefined while looking the code up; null if there's no such code. */
+  const [info, setInfo] = useState<InviteInfo | null | undefined>(undefined);
   const { busy, error, setError, run } = useAction();
   const code = normalizeCode(input);
 
@@ -25,7 +26,8 @@ export function JoinScreen({ code: fromRoute }: { code?: string }) {
   }, [fromRoute]);
 
   useEffect(() => {
-    setInfo(null);
+    setInfo(undefined);
+    setError(null);
     if (!code) return;
     let alive = true;
     api
@@ -39,7 +41,7 @@ export function JoinScreen({ code: fromRoute }: { code?: string }) {
   }, [code]);
 
   if (!user.value) {
-    return <AuthScreen intro="Sign in or create an account to join the circle you were invited to." inviteCode={code ?? undefined} />;
+    return <AuthScreen intro="Sign in or create an account to join the circle you were invited to." inviteCode={code ?? undefined} invite={info} />;
   }
 
   const join = () =>
@@ -56,8 +58,8 @@ export function JoinScreen({ code: fromRoute }: { code?: string }) {
       <Header title="Join a circle" backTo="/" />
       <Page>
         <Card class="stack">
-          <p>Ask your teacher to show you the circle’s QR code, or to send you its code.</p>
-          <Field label="Invite code">
+          <p>Ask your teacher for the circle’s invite code and type it here. If they show you a QR code instead, scan it with your phone’s camera.</p>
+          <Field label="Invite code" hint="8 letters and numbers, like ABCD-EFGH">
             <input name="code" class="code-input" placeholder="ABCD-EFGH" value={input} onInput={(e) => setInput(e.currentTarget.value)} autocapitalize="characters" autocomplete="off" data-testid="join-code" />
           </Field>
           {info && (
@@ -73,7 +75,7 @@ export function JoinScreen({ code: fromRoute }: { code?: string }) {
             </div>
           )}
           <ErrorNote error={error} />
-          <button class="btn btn-primary" disabled={busy || !code || (info !== null && !info.valid)} onClick={join} data-testid="join-submit">
+          <button class="btn btn-primary" disabled={busy || !code || info === null || (info !== undefined && !info.valid)} onClick={join} data-testid="join-submit">
             {busy ? 'Joining…' : 'Join'}
           </button>
         </Card>

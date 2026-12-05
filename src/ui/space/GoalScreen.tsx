@@ -4,9 +4,10 @@ import { api } from '../../api';
 import type { Goal, StudySettings } from '../../api/types';
 import { GOAL_TEMPLATES, TEMPLATE_BY_ID, categoryItems, templateItems } from '../../content/goals';
 import { CATEGORIES, type PromptLevel } from '../../content/prompts';
+import { WORD_BANK_SIZES } from '../../content/wordBank';
 import { addDays, daysBetween, formatDate, isValidISODate, relativeDay, today } from '../../domain/dates';
 import { can } from '../../domain/permissions';
-import { STATUS_LABEL, maxNewPerDay, type ItemState, type Plan } from '../../domain/plan';
+import { maxNewPerDay, type ItemState, type Plan } from '../../domain/plan';
 import { LEARN_LEAD_DAYS } from '../../domain/srs';
 import { go, showToast, user, errorText } from '../../state';
 import { Badge, Card, Empty, ErrorNote, Field, useAction } from '../components/common';
@@ -17,6 +18,8 @@ import type { SectionProps } from './SpaceScreen';
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
 const MINUTE_CHOICES = [5, 10, 15, 20, 30, 45, 60];
+/** Goal sizes: the word bank's, minus "None". */
+const SIZES = WORD_BANK_SIZES.filter((b) => b.level > 0);
 
 const STATE_LABEL: Record<ItemState, string> = { learned: 'Learned', learning: 'Learning', new: 'Coming up', 'not-recorded': 'Not recorded yet' };
 const STATE_TONE: Record<ItemState, 'good' | 'accent' | 'neutral' | 'warn'> = { learned: 'good', learning: 'accent', new: 'neutral', 'not-recorded': 'warn' };
@@ -220,13 +223,12 @@ export function GoalScreen({ data, setData }: SectionProps) {
           <h2 class="card-title">{students.length === 1 ? 'Your student' : 'Your students'}</h2>
           {students.length === 0 && (
             <p class="muted">
-              No students yet. <a href={`${base}/members`}>Invite someone</a> and they’ll get a daily plan toward this goal.
+              No students yet. <a href={`${base}/members?invite=student`}>Invite your student</a> and they’ll get a daily plan toward this goal.
             </p>
           )}
           {students.map((s) => (
             <div key={s.member.user_id} class="student-goal stack-sm">
-              <strong>{s.member.display_name || 'Student'}</strong>
-              <GoalSummary plan={s.plan} title={STATUS_LABEL[s.plan.status]} targetDate={goal.target_date} />
+              <GoalSummary plan={s.plan} title={s.member.display_name || 'Student'} targetDate={goal.target_date} />
               <PlanDetails plan={s.plan} goal={goal} data={data} mine={false} onMoveDate={moveDate} />
               <ItemList plan={s.plan} data={data} />
             </div>
@@ -334,7 +336,7 @@ export function GoalEditor({ data, setData, goalId, personal }: SectionProps & {
               <strong>{t.title}</strong>
               <span class="small">{t.description}</span>
               <span class="small muted">
-                {visible(templateItems(t)).length} items · about {t.weeks} weeks
+                {visible(templateItems(t)).length} words and phrases · about {t.weeks} weeks
               </span>
             </button>
           ))}
@@ -343,7 +345,7 @@ export function GoalEditor({ data, setData, goalId, personal }: SectionProps & {
             <span class="small">Pick categories and how far to go.</span>
           </button>
         </div>
-        {existing && !itemsChanged && <p class="small muted">The goal keeps its current {existing.items.length} items unless you pick something above.</p>}
+        {existing && !itemsChanged && <p class="small muted">The goal keeps its current {existing.items.length} words and phrases unless you pick something above.</p>}
         {source === 'custom' && itemsChanged && (
           <div class="stack-sm">
             <div class="chips">
@@ -353,12 +355,14 @@ export function GoalEditor({ data, setData, goalId, personal }: SectionProps & {
                 </button>
               ))}
             </div>
-            <Field label="How far">
+            {/* The same sizes as the word bank (Starter, Everyday…): how far into the suggested words to go. */}
+            <Field label="How far" hint={SIZES.find((b) => b.maxPromptLevel === level)?.description}>
               <select value={level} onChange={(e) => setLevel(Number(e.currentTarget.value) as PromptLevel)}>
-                <option value={1}>The basics</option>
-                <option value={3}>Everyday conversation</option>
-                <option value={4}>Extended</option>
-                <option value={5}>Everything (can be hundreds)</option>
+                {SIZES.map((b) => (
+                  <option key={b.level} value={b.maxPromptLevel}>
+                    {b.title}
+                  </option>
+                ))}
               </select>
             </Field>
           </div>

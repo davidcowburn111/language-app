@@ -6,7 +6,37 @@
  */
 import { can, creatorRole, effectiveStatus } from '../domain/permissions';
 import { generateCode } from '../domain/invite';
-import type { Api, AuthEvent, ContributeResult, Entry, EntryInput, Goal, GoalInput, Invite, InviteInfo, Member, Review, Role, Space, SpaceInput, SpacePatch, SpaceSummary, StudySettings, User } from './types';
+import { answerFilled, MAX_LINK_ITEMS } from '../domain/speakerLinks';
+import { SPEAKER_AUDIO } from './types';
+import type {
+  AnswerReview,
+  Api,
+  AuthEvent,
+  ContributeResult,
+  Entry,
+  EntryInput,
+  Goal,
+  GoalInput,
+  Invite,
+  InviteInfo,
+  LinkItem,
+  Member,
+  OpenedLink,
+  Review,
+  Role,
+  Space,
+  SpaceInput,
+  SpacePatch,
+  SpaceSummary,
+  SpeakerAnswer,
+  SpeakerAnswerDraft,
+  SpeakerLink,
+  SpeakerLinkInput,
+  StudySettings,
+  User,
+  Voice,
+  VoiceInput,
+} from './types';
 
 interface MemUser {
   id: string;
@@ -33,13 +63,36 @@ interface DB {
   goals: Goal[];
   settings: StudySettings[];
   reviews: Review[];
+  links: SpeakerLink[];
+  answers: SpeakerAnswer[];
+  voices: Voice[];
 }
 
 const KEY = 'langapp.memdb';
 const SESSION = 'langapp.memsession';
 const AUDIO = 'langapp.memaudio.';
 
-const empty = (): DB => ({ users: [], spaces: [], members: [], invites: [], entries: [], goals: [], settings: [], reviews: [] });
+const empty = (): DB => ({ users: [], spaces: [], members: [], invites: [], entries: [], goals: [], settings: [], reviews: [], links: [], answers: [], voices: [] });
+
+/** Same rule as private.valid_link_items in the database. */
+function validItems(items: LinkItem[]): boolean {
+  if (!Array.isArray(items) || items.length < 1 || items.length > MAX_LINK_ITEMS) return false;
+  const keys = new Set<string>();
+  for (const i of items) {
+    if (!/^[a-z0-9:._-]{1,80}$/.test(i.key ?? '') || keys.has(i.key)) return false;
+    if (!i.prompt || i.prompt.length > 300 || (i.hint ?? '').length > 300) return false;
+    keys.add(i.key);
+  }
+  return true;
+}
+
+const blobToDataUrl = (blob: Blob) =>
+  new Promise<string>((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result));
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(blob);
+  });
 const uuid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
@@ -225,6 +278,10 @@ export class MemoryApi implements Api {
     db.goals = db.goals.filter((g) => g.language_id !== id);
     db.reviews = db.reviews.filter((r) => r.language_id !== id);
     db.settings = db.settings.filter((s) => s.language_id !== id);
+    const links = new Set(db.links.filter((l) => l.language_id === id).map((l) => l.id));
+    db.links = db.links.filter((l) => !links.has(l.id));
+    db.answers = db.answers.filter((a) => !links.has(a.link_id));
+    db.voices = db.voices.filter((v) => v.language_id !== id);
     this.save();
   }
 
@@ -422,6 +479,8 @@ export class MemoryApi implements Api {
     if (!(can(role, 'review') || (e.created_by === me && (can(role, 'publish') || e.status !== 'published')))) throw new Error('You can’t delete this entry.');
     this.db.entries = this.db.entries.filter((x) => x !== e);
     this.db.reviews = this.db.reviews.filter((r) => r.entry_id !== id);
+    for (const v of this.db.voices.filter((x) => x.entry_id === id)) localStorage.removeItem(AUDIO + v.audio_path);
+    this.db.voices = this.db.voices.filter((v) => v.entry_id !== id);
     if (e.audio_path) localStorage.removeItem(AUDIO + e.audio_path);
     this.save();
   }
@@ -561,8 +620,245 @@ export class MemoryApi implements Api {
     const me = this.me();
     if (review.user_id !== me || !this.role(review.language_id)) throw new Error('Join this space first.');
     this.db.reviews = this.db.reviews.filter((r) => !(r.user_id === me && r.entry_id === review.entry_id));
-    this.db.reviews.push(clone(review));
+    this.db.reviews.push({ ...clone(review), updated_at: now() });
     this.save();
+  }
+
+  // ---------------- speaker links: the teacher's side
+  private manages(spaceId: string) {
+    return can(this.role(spaceId), 'review');
+  }
+
+  private link(id: string): SpeakerLink {
+    const l = this.db.links.find((x) => x.id === id);
+    if (!l || !this.manages(l.language_id)) throw new Error('That link no longer exists.');
+    return l;
+  }
+
+  private putAudio(key: string, dataUrl: string) {
+    try {
+      localStorage.setItem(AUDIO + key, dataUrl);
+    } catch {
+      memoryAudio.set(key, dataUrl);
+    }
+  }
+
+  private getAudio(key: string) {
+    return localStorage.getItem(AUDIO + key) ?? memoryAudio.get(key) ?? null;
+  }
+
+  /** Copy a speaker's recording next to its word, like the real backend does. */
+  private copySpeakerAudio(from: string, entry: Entry, prefix: string): string {
+    const data = this.getAudio(SPEAKER_AUDIO + from);
+    if (!data) throw new Error('That recording is no longer available.');
+    const path = `${entry.language_id}/${entry.id}/${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    this.putAudio(path, data);
+    return path;
+  }
+
+  async speakerLinks(spaceId: string) {
+    await delay();
+    if (!this.manages(spaceId)) return [];
+    return clone(this.db.links.filter((l) => l.language_id === spaceId)).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+
+  async createSpeakerLink(input: SpeakerLinkInput) {
+    await delay();
+    const me = this.me();
+    if (!this.manages(input.language_id)) throw new Error('Only teachers and maintainers can ask speakers.');
+    if (!validItems(input.items)) throw new Error('Choose between 1 and 100 words.');
+    const bytes = crypto.getRandomValues(new Uint8Array(18));
+    const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_');
+    const l: SpeakerLink = {
+      id: uuid(),
+      language_id: input.language_id,
+      token,
+      created_by: me,
+      asked_by: this.user(me)?.displayName ?? '',
+      label: input.label.slice(0, 80),
+      message: input.message.slice(0, 1000),
+      wants: input.wants,
+      items: clone(input.items),
+      status: 'open',
+      speaker_name: '',
+      speaker_place: '',
+      consent: false,
+      opened_at: null,
+      submitted_at: null,
+      created_at: now(),
+    };
+    this.db.links.push(l);
+    this.save();
+    return clone(l);
+  }
+
+  async setSpeakerLinkStatus(linkId: string, status: 'open' | 'closed') {
+    await delay();
+    const l = this.link(linkId);
+    if (status === 'open' && l.status !== 'open') l.submitted_at = null;
+    l.status = status;
+    this.save();
+    return clone(l);
+  }
+
+  async deleteSpeakerLink(linkId: string) {
+    const l = this.link(linkId);
+    for (const a of this.db.answers.filter((x) => x.link_id === l.id)) if (a.audio_path) localStorage.removeItem(AUDIO + SPEAKER_AUDIO + a.audio_path);
+    this.db.answers = this.db.answers.filter((a) => a.link_id !== l.id);
+    this.db.links = this.db.links.filter((x) => x !== l);
+    for (const v of this.db.voices) if (v.link_id === l.id) v.link_id = null;
+    this.save();
+  }
+
+  async speakerAnswers(linkIds: string[]) {
+    const ids = new Set(linkIds.filter((id) => this.db.links.some((l) => l.id === id && this.manages(l.language_id))));
+    return clone(this.db.answers.filter((a) => ids.has(a.link_id)));
+  }
+
+  async markSpeakerAnswer(linkId: string, itemKey: string, review: AnswerReview) {
+    this.link(linkId);
+    const a = this.db.answers.find((x) => x.link_id === linkId && x.item_key === itemKey);
+    if (a) a.review = review;
+    this.save();
+  }
+
+  async useSpeakerAudio(entry: Entry, speakerAudioPath: string, mime: string) {
+    const e = this.db.entries.find((x) => x.id === entry.id);
+    if (!e || !this.manages(e.language_id)) throw new Error('Only teachers and maintainers can do this.');
+    const path = this.copySpeakerAudio(speakerAudioPath, e, 'speaker');
+    if (e.audio_path) localStorage.removeItem(AUDIO + e.audio_path);
+    e.audio_path = path;
+    e.audio_mime = mime.split(';')[0]!;
+    e.updated_at = now();
+    this.save();
+    return clone(e);
+  }
+
+  // ---------------- voices
+  async voices(spaceId: string) {
+    const uid = this.uid();
+    const visible = new Set(this.db.entries.filter((e) => e.language_id === spaceId && this.visibleEntry(e, uid)).map((e) => e.id));
+    return clone(this.db.voices.filter((v) => visible.has(v.entry_id)));
+  }
+
+  async addVoice(input: VoiceInput, speakerAudioPath: string, mime: string) {
+    const me = this.me();
+    const e = this.db.entries.find((x) => x.id === input.entry.id);
+    if (!e || !this.manages(e.language_id)) throw new Error('Only teachers and maintainers can add voices.');
+    const v: Voice = {
+      id: uuid(),
+      entry_id: e.id,
+      language_id: e.language_id,
+      speaker_name: input.speaker_name.slice(0, 80),
+      speaker_place: input.speaker_place.slice(0, 120),
+      text: input.text.slice(0, 1000),
+      romanization: input.romanization.slice(0, 1000),
+      audio_path: this.copySpeakerAudio(speakerAudioPath, e, 'voice'),
+      audio_mime: mime.split(';')[0]!,
+      link_id: input.link_id,
+      created_by: me,
+      created_at: now(),
+    };
+    this.db.voices.push(v);
+    this.save();
+    return clone(v);
+  }
+
+  async deleteVoice(voice: Voice) {
+    if (!this.manages(voice.language_id)) throw new Error('Only teachers and maintainers can remove voices.');
+    this.db.voices = this.db.voices.filter((v) => v.id !== voice.id);
+    localStorage.removeItem(AUDIO + voice.audio_path);
+    this.save();
+  }
+
+  // ---------------- speaker links: the speaker's side (only the token)
+  private byToken(token: string, open = true): SpeakerLink | null {
+    const l = this.db.links.find((x) => x.token === token) ?? null;
+    return l && (!open || l.status === 'open') ? l : null;
+  }
+
+  async openSpeakerLink(token: string): Promise<OpenedLink | null> {
+    await delay();
+    const l = this.byToken(token, false);
+    if (!l) return null;
+    const s = this.space(l.language_id);
+    const isOpen = l.status === 'open';
+    if (isOpen && !l.opened_at) {
+      l.opened_at = now();
+      this.save();
+    }
+    const answers = this.db.answers.filter((a) => a.link_id === l.id);
+    return clone({
+      id: l.id,
+      status: l.status,
+      asked_by: l.asked_by,
+      label: l.label,
+      message: isOpen ? l.message : '',
+      wants: l.wants,
+      items: isOpen ? l.items : [],
+      speaker_name: l.speaker_name,
+      speaker_place: l.speaker_place,
+      consent: l.consent,
+      language: { name: s.name, variant: s.variant, explain_in: s.explain_in, visibility: s.visibility, license: s.license },
+      answers: isOpen ? answers.map(({ item_key, text, romanization, note, skipped, audio_path, audio_mime }) => ({ item_key, text, romanization, note, skipped, audio_path, audio_mime })) : [],
+      answered: answers.filter(answerFilled).length,
+    });
+  }
+
+  async saveSpeakerAbout(token: string, name: string, place: string, consent: boolean) {
+    await delay();
+    const l = this.byToken(token);
+    if (!l) return false;
+    l.speaker_name = name.trim().slice(0, 80);
+    l.speaker_place = place.trim().slice(0, 120);
+    l.consent = consent;
+    this.save();
+    return true;
+  }
+
+  async saveSpeakerAnswer(token: string, a: SpeakerAnswerDraft) {
+    await delay();
+    const l = this.byToken(token);
+    if (!l) return false;
+    if (!l.items.some((i) => i.key === a.item_key)) throw new Error('That word isn’t on this list.');
+    if (a.audio_path && a.audio_path.split('/')[0] !== l.id) throw new Error('That recording doesn’t belong to this link.');
+    const row: SpeakerAnswer = {
+      link_id: l.id,
+      item_key: a.item_key,
+      text: a.text.trim().slice(0, 1000),
+      romanization: a.romanization.trim().slice(0, 1000),
+      note: a.note.trim().slice(0, 1000),
+      skipped: a.skipped,
+      audio_path: a.audio_path,
+      audio_mime: a.audio_path ? (a.audio_mime ?? 'audio/webm').slice(0, 100) : null,
+      review: this.db.answers.find((x) => x.link_id === l.id && x.item_key === a.item_key)?.review ?? 'new',
+      updated_at: now(),
+    };
+    this.db.answers = [...this.db.answers.filter((x) => !(x.link_id === l.id && x.item_key === a.item_key)), row];
+    this.save();
+    return true;
+  }
+
+  async uploadSpeakerAudio(linkId: string, itemKey: string, blob: Blob, mime: string) {
+    const l = this.db.links.find((x) => x.id === linkId && x.status === 'open');
+    if (!l) throw new Error('This link has been closed.');
+    const path = `${linkId}/${itemKey.replace(/[^a-z0-9._-]/gi, '_')}-${Date.now().toString(36)}`;
+    this.putAudio(SPEAKER_AUDIO + path, await blobToDataUrl(blob));
+    void mime;
+    return path;
+  }
+
+  async submitSpeakerLink(token: string) {
+    await delay();
+    const l = this.byToken(token);
+    if (!l) return false;
+    if (!l.speaker_name.trim()) throw new Error('Add your name first.');
+    if (!l.consent) throw new Error('Please agree to how your recordings will be used first.');
+    if (!this.db.answers.some((a) => a.link_id === l.id && (answerFilled(a) || a.skipped))) throw new Error('Answer at least one word first.');
+    l.status = 'submitted';
+    l.submitted_at = now();
+    this.save();
+    return true;
   }
 }
 

@@ -30,9 +30,15 @@ export function planUpdate(latest: LatestUpdate | null | undefined, current: { w
 
 /**
  * Screens where reloading for an update would lose something: writing or recording an entry, a practice
- * session, a quiz, the goal editor, choosing words to share.
+ * session, a quiz, the goal editor, choosing words to share, a speaker link (asking, answering, adding).
  */
 export function isBusyRoute(route: string): boolean {
   const path = route.split('?')[0] ?? '';
-  return /\/s\/[^/]+\/(entry|today|quiz|contribute|lesson|import)(\/|$)/.test(path) || /\/s\/[^/]+\/goal\/edit$/.test(path);
+  return (
+    /\/s\/[^/]+\/(entry|today|quiz|contribute|lesson|import)(\/|$)/.test(path) ||
+    /\/s\/[^/]+\/(goal\/edit|ask\/new)$/.test(path) ||
+    // A speaker answering a link, and a teacher adding their answers.
+    /^\/r\//.test(path) ||
+    /\/s\/[^/]+\/ask\/[^/]+$/.test(path)
+  );
 }

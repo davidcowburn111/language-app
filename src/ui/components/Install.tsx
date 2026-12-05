@@ -22,7 +22,8 @@ export function InstallCard({ code, title }: { code?: string; title?: string }) 
         <a class="btn btn-primary btn-block btn-big" href={APK_URL} download="language-app.apk" data-testid="install-apk">
           ⬇ Install on Android
         </a>
-        <details class="small">
+        {/* Open from the start: people who hit Android's "unknown source" warning need these steps. */}
+        <details class="small" open>
           <summary>How to install</summary>
           <ol class="steps">
             <li>Tap the button. The app is small (about 3 MB).</li>

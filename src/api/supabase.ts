@@ -2,7 +2,36 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { SUPABASE_KEY, SUPABASE_URL } from '../config/backend';
 import { isNative } from '../platform';
-import type { Api, AuthEvent, ContributeResult, Entry, EntryInput, Goal, GoalInput, Invite, InviteInfo, Member, Review, Role, Space, SpaceInput, SpacePatch, SpaceSummary, StudySettings, User } from './types';
+import { fileSafe } from '../domain/speakerLinks';
+import { SPEAKER_AUDIO } from './types';
+import type {
+  AnswerReview,
+  Api,
+  AuthEvent,
+  ContributeResult,
+  Entry,
+  EntryInput,
+  Goal,
+  GoalInput,
+  Invite,
+  InviteInfo,
+  Member,
+  OpenedLink,
+  Review,
+  Role,
+  Space,
+  SpaceInput,
+  SpacePatch,
+  SpaceSummary,
+  SpeakerAnswer,
+  SpeakerAnswerDraft,
+  SpeakerLink,
+  SpeakerLinkInput,
+  StudySettings,
+  User,
+  Voice,
+  VoiceInput,
+} from './types';
 
 let clientP: Promise<SupabaseClient> | null = null;
 function client(): Promise<SupabaseClient> {
@@ -62,6 +91,32 @@ function extFor(mime: string): string {
 }
 
 const urlCache = new Map<string, { url: string; until: number }>();
+
+const LINK_FIELDS = 'id, language_id, token, created_by, asked_by, label, message, wants, items, status, speaker_name, speaker_place, consent, opened_at, submitted_at, created_at';
+const VOICE_FIELDS = 'id, entry_id, language_id, speaker_name, speaker_place, text, romanization, audio_path, audio_mime, link_id, created_by, created_at';
+const randomPart = () => Math.random().toString(36).slice(2, 8);
+
+/**
+ * Copy a speaker's recording into the audio bucket, next to its word ({language}/{entry}/…), so it
+ * follows the word's access rules and outlives the link. Falls back to download + upload.
+ */
+async function copySpeakerAudio(sb: SupabaseClient, from: string, entry: Entry, prefix: string, mime: string): Promise<string> {
+  const ext = from.includes('.') ? from.split('.').pop()! : extFor(mime);
+  const dest = `${entry.language_id}/${entry.id}/${prefix}-${Date.now().toString(36)}${randomPart()}.${ext}`;
+  const copied = await sb.storage.from('speaker-audio').copy(from, dest, { destinationBucket: 'audio' });
+  if (copied.error) {
+    const blob = check(await sb.storage.from('speaker-audio').download(from)) as Blob;
+    check(await sb.storage.from('audio').upload(dest, blob, { contentType: mime.split(';')[0]!.trim() || 'audio/webm', upsert: false }));
+  }
+  return dest;
+}
+
+/** Remove everything in a link's folder of speaker recordings. */
+async function removeLinkFolder(sb: SupabaseClient, linkId: string) {
+  const files = await sb.storage.from('speaker-audio').list(linkId, { limit: 1000 });
+  const names = (files.data ?? []).map((f) => `${linkId}/${f.name}`);
+  for (let i = 0; i < names.length; i += 100) await sb.storage.from('speaker-audio').remove(names.slice(i, i + 100));
+}
 
 export class SupabaseApi implements Api {
   readonly kind = 'supabase' as const;
@@ -194,7 +249,9 @@ export class SupabaseApi implements Api {
     const sb = await client();
     // Recordings aren't removed by the database cascade: delete them first.
     const paths = (check(await sb.from('entries').select('audio_path').eq('language_id', id).not('audio_path', 'is', null)) as { audio_path: string }[]).map((r) => r.audio_path);
+    paths.push(...(check(await sb.from('voices').select('audio_path').eq('language_id', id)) as { audio_path: string }[]).map((r) => r.audio_path));
     for (let i = 0; i < paths.length; i += 100) await sb.storage.from('audio').remove(paths.slice(i, i + 100));
+    for (const l of check(await sb.from('speaker_links').select('id').eq('language_id', id)) as { id: string }[]) await removeLinkFolder(sb, l.id);
     check(await sb.from('languages').delete().eq('id', id));
   }
 
@@ -294,8 +351,10 @@ export class SupabaseApi implements Api {
   async deleteEntry(id: string) {
     const sb = await client();
     const row = check(await sb.from('entries').select('audio_path').eq('id', id).maybeSingle()) as { audio_path: string | null } | null;
+    const voices = check(await sb.from('voices').select('audio_path').eq('entry_id', id)) as { audio_path: string }[];
     check(await sb.from('entries').delete().eq('id', id));
-    if (row?.audio_path) await sb.storage.from('audio').remove([row.audio_path]);
+    const files = [row?.audio_path, ...voices.map((v) => v.audio_path)].filter(Boolean) as string[];
+    if (files.length) await sb.storage.from('audio').remove(files);
   }
 
   async reviewEntry(id: string, approve: boolean, note: string) {
@@ -324,7 +383,8 @@ export class SupabaseApi implements Api {
     const hit = urlCache.get(path);
     if (hit && hit.until > Date.now()) return hit.url;
     const sb = await client();
-    const r = await sb.storage.from('audio').createSignedUrl(path, 3600);
+    const speaker = path.startsWith(SPEAKER_AUDIO);
+    const r = await sb.storage.from(speaker ? 'speaker-audio' : 'audio').createSignedUrl(speaker ? path.slice(SPEAKER_AUDIO.length) : path, 3600);
     if (r.error || !r.data) throw new Error(friendlyError(r.error));
     urlCache.set(path, { url: r.data.signedUrl, until: Date.now() + 50 * 60_000 });
     return r.data.signedUrl;
@@ -384,7 +444,7 @@ export class SupabaseApi implements Api {
     const sb = await client();
     const out: Review[] = [];
     for (let from = 0; ; from += 1000) {
-      const page = check(await sb.from('reviews').select('user_id, entry_id, language_id, box, due_on, first_seen, reps, lapses').eq('language_id', spaceId).range(from, from + 999)) as Review[];
+      const page = check(await sb.from('reviews').select('user_id, entry_id, language_id, box, due_on, first_seen, reps, lapses, updated_at').eq('language_id', spaceId).range(from, from + 999)) as Review[];
       out.push(...page);
       if (page.length < 1000) return out;
     }
@@ -393,5 +453,122 @@ export class SupabaseApi implements Api {
   async saveReview(review: Review) {
     const sb = await client();
     check(await sb.from('reviews').upsert({ ...review, updated_at: new Date().toISOString() }));
+  }
+
+  // ---------------- speaker links: the teacher's side
+  async speakerLinks(spaceId: string) {
+    const sb = await client();
+    return check(await sb.from('speaker_links').select(LINK_FIELDS).eq('language_id', spaceId).order('created_at', { ascending: false })) as SpeakerLink[];
+  }
+
+  async createSpeakerLink(input: SpeakerLinkInput) {
+    const sb = await client();
+    return check(await sb.from('speaker_links').insert(input).select(LINK_FIELDS).single()) as SpeakerLink;
+  }
+
+  async setSpeakerLinkStatus(linkId: string, status: 'open' | 'closed') {
+    const sb = await client();
+    return check(await sb.from('speaker_links').update({ status }).eq('id', linkId).select(LINK_FIELDS).single()) as SpeakerLink;
+  }
+
+  async deleteSpeakerLink(linkId: string) {
+    const sb = await client();
+    await removeLinkFolder(sb, linkId);
+    check(await sb.from('speaker_links').delete().eq('id', linkId));
+  }
+
+  async speakerAnswers(linkIds: string[]) {
+    const sb = await client();
+    const out: SpeakerAnswer[] = [];
+    for (let i = 0; i < linkIds.length; i += 100) {
+      out.push(...(check(await sb.from('speaker_answers').select('*').in('link_id', linkIds.slice(i, i + 100))) as SpeakerAnswer[]));
+    }
+    return out;
+  }
+
+  async markSpeakerAnswer(linkId: string, itemKey: string, review: AnswerReview) {
+    const sb = await client();
+    check(await sb.from('speaker_answers').update({ review }).eq('link_id', linkId).eq('item_key', itemKey));
+  }
+
+  async useSpeakerAudio(entry: Entry, speakerAudioPath: string, mime: string): Promise<Entry> {
+    const sb = await client();
+    const base = mime.split(';')[0]!.trim() || 'audio/webm';
+    const path = await copySpeakerAudio(sb, speakerAudioPath, entry, 'speaker', base);
+    const updated = check(await sb.from('entries').update({ audio_path: path, audio_mime: base }).eq('id', entry.id).select(ENTRY_FIELDS).single()) as Entry;
+    if (entry.audio_path && entry.audio_path !== path) await sb.storage.from('audio').remove([entry.audio_path]);
+    return updated;
+  }
+
+  // ---------------- voices
+  async voices(spaceId: string) {
+    const sb = await client();
+    return check(await sb.from('voices').select(VOICE_FIELDS).eq('language_id', spaceId).order('created_at')) as Voice[];
+  }
+
+  async addVoice(input: VoiceInput, speakerAudioPath: string, mime: string): Promise<Voice> {
+    const sb = await client();
+    const base = mime.split(';')[0]!.trim() || 'audio/webm';
+    const path = await copySpeakerAudio(sb, speakerAudioPath, input.entry, 'voice', base);
+    const row = {
+      entry_id: input.entry.id,
+      language_id: input.entry.language_id,
+      speaker_name: input.speaker_name.slice(0, 80),
+      speaker_place: input.speaker_place.slice(0, 120),
+      text: input.text.slice(0, 1000),
+      romanization: input.romanization.slice(0, 1000),
+      audio_path: path,
+      audio_mime: base,
+      link_id: input.link_id,
+    };
+    const r = await sb.from('voices').insert(row).select(VOICE_FIELDS).single();
+    if (r.error) await sb.storage.from('audio').remove([path]);
+    return check(r) as Voice;
+  }
+
+  async deleteVoice(voice: Voice) {
+    const sb = await client();
+    check(await sb.from('voices').delete().eq('id', voice.id));
+    await sb.storage.from('audio').remove([voice.audio_path]);
+  }
+
+  // ---------------- speaker links: the speaker's side (no account)
+  async openSpeakerLink(token: string) {
+    const sb = await client();
+    return (check(await sb.rpc('speaker_link_open', { link_token: token })) as OpenedLink | null) ?? null;
+  }
+
+  async saveSpeakerAbout(token: string, name: string, place: string, consent: boolean) {
+    const sb = await client();
+    return check(await sb.rpc('speaker_link_about', { link_token: token, speaker: name, place, agree: consent })) as boolean;
+  }
+
+  async saveSpeakerAnswer(token: string, a: SpeakerAnswerDraft) {
+    const sb = await client();
+    return check(
+      await sb.rpc('speaker_link_answer', {
+        link_token: token,
+        answer_key: a.item_key,
+        answer_text: a.text,
+        answer_roman: a.romanization,
+        answer_note: a.note,
+        answer_skip: a.skipped,
+        audio_file: a.audio_path,
+        audio_type: a.audio_mime,
+      }),
+    ) as boolean;
+  }
+
+  async uploadSpeakerAudio(linkId: string, itemKey: string, blob: Blob, mime: string) {
+    const sb = await client();
+    const base = mime.split(';')[0]!.trim() || 'audio/webm';
+    const path = `${linkId}/${fileSafe(itemKey)}-${Date.now().toString(36)}${randomPart()}.${extFor(base)}`;
+    check(await sb.storage.from('speaker-audio').upload(path, blob, { contentType: base, upsert: false }));
+    return path;
+  }
+
+  async submitSpeakerLink(token: string) {
+    const sb = await client();
+    return check(await sb.rpc('speaker_link_submit', { link_token: token })) as boolean;
   }
 }

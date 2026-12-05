@@ -137,6 +137,9 @@ export function SpaceSettingsScreen({ data, setData }: SectionProps) {
 
   return (
     <div class="stack">
+      <h2 class="section-title" data-testid="settings-heading">
+        Settings
+      </h2>
       {manage ? (
         <form class="card stack" onSubmit={(e) => (e.preventDefault(), save())}>
           <h2 class="card-title">Details</h2>

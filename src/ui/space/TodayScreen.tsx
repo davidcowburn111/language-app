@@ -131,7 +131,7 @@ export function TodayScreen({ data, reload, keepReview }: SectionProps) {
     <div class="stack">
       <Progress value={(index / total) * 100} label="Session progress" />
       <p class="small muted center">
-        {index + 1} of {total}
+        Card {index + 1} of {total}
       </p>
       {card!.kind === 'learn' ? (
         <Card class="flash" data-testid="learn-card">
@@ -143,7 +143,7 @@ export function TodayScreen({ data, reload, keepReview }: SectionProps) {
           {e.notes && <p class="flash-notes">{e.notes}</p>}
           <p class="small muted">Listen, then say it out loud a couple of times.</p>
           <button class="btn btn-primary btn-block" onClick={() => setIndex((i) => i + 1)} data-testid="got-it">
-            Got it →
+            Next →
           </button>
         </Card>
       ) : (
@@ -163,12 +163,13 @@ export function TodayScreen({ data, reload, keepReview }: SectionProps) {
               {e.romanization && <p class="flash-roman">{e.romanization}</p>}
               <PlayButton path={e.audio_path} big autoPlay label="Listen" />
               {e.notes && <p class="flash-notes">{e.notes}</p>}
-              <div class="grade-row">
+              <p class="small muted">Did you know it?</p>
+              <div class="grade-row" role="group" aria-label="Did you know it?">
                 <button class="btn grade-again" onClick={() => grade('again')} data-testid="grade-again">
-                  Again
+                  Didn’t know
                 </button>
                 <button class="btn grade-good" onClick={() => grade('good')} data-testid="grade-good">
-                  Got it
+                  Knew it
                 </button>
                 <button class="btn grade-easy" onClick={() => grade('easy')} data-testid="grade-easy">
                   Easy
